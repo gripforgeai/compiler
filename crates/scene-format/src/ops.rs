@@ -139,7 +139,31 @@ fn keys_of(path: &str) -> Vec<String> {
 /// One low-level edit (`set`, `move`, `add`, `remove` on a node path) applied to a scene file's text; the new text,
 /// or why it is refused (nothing changed). The commands of the site are made of these.
 fn edit(text: &str, op: &Json) -> Result<String, Issue> {
-    let doc: Json = serde_json::from_str(text).map_err(|e| {
+    let out = edit_text(text, op)?;
+    // The comments of the file stay (they sit between the values); a value replaced with comments inside would lose
+    // them: refused, said. A removed node takes its own (crate::jsontext::remove_item).
+    if op.get("op").and_then(Json::as_str) != Some("remove") {
+        let mut left = jsontext::comments(&out);
+        for c in jsontext::comments(text) {
+            match left.iter().position(|x| *x == c) {
+                Some(i) => {
+                    left.swap_remove(i);
+                }
+                None => {
+                    return Err(bad(
+                        "comment_lost",
+                        format!("this edit would erase the comment {c}"),
+                        "change that value by hand in the file, or move the comment out of the value the edit replaces",
+                    ))
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn edit_text(text: &str, op: &Json) -> Result<String, Issue> {
+    let doc: Json = jsontext::parse_project(text).map_err(|e| {
         bad(
             "file_invalid",
             format!("the file is not valid JSON ({e})"),
@@ -251,7 +275,7 @@ fn target(
     if locate(doc, id).is_ok() {
         return Ok((id.to_string(), None));
     }
-    let files = |p: &str| read(p).and_then(|t| serde_json::from_str(&t).ok());
+    let files = |p: &str| read(p).and_then(|t| jsontext::parse_project(&t).ok());
     let tree = resolve_doc(file, doc, &Registry::base(), &files);
     let Some(n) = tree.nodes.iter().find(|n| id_of(n) == id) else {
         return Err(bad(
@@ -324,7 +348,7 @@ fn leaves(prefix: &str, v: &Json, out: &mut Vec<(String, Json)>) {
 
 /// Apply one command of the site's format (`insert`, `remove`, `transform`, `replace`, `update`) to a scene file.
 pub fn apply_command(text: &str, file: &str, cmd: &Json, read: Read) -> Result<String, Issue> {
-    let doc: Json = serde_json::from_str(text).map_err(|e| {
+    let doc: Json = jsontext::parse_project(text).map_err(|e| {
         bad(
             "file_invalid",
             format!("the file is not valid JSON ({e})"),
