@@ -12,6 +12,15 @@
   takes the comment lines just above it and the one that ends its line; an edit that would erase a comment (a value
   replaced with comments inside) is refused, `comment_lost`. A kit.api.json stays plain JSON (`project::read_json`).
 
+- **A data hook's operands may read a variable** (decision of Damien, 29/11, module-kits lot 9): `{ "$var": "<path>" }`,
+  alone or inside an expression (`$mul`, `$if`…), is accepted in `data.hooks[].set` / `add` / `mul` / `min` / `max` /
+  `patch` (`include::check_var_places`, `in_hook_operand`), where it was `var_ref_not_allowed`. The format leaves the
+  operand as written: game.engine already evaluates it when the hook runs (`data_tap_answer`, the variable read at that
+  moment), so a change of the variable is followed by the next call. The variable must be declared (`var_unknown`); an
+  included file's hook reads its own root variable, renamed `<as>.<name>` like its other reads. Elsewhere in a hook
+  (`match`, `if`, `id`) a `$var` stays `var_ref_not_allowed`. A project that resolved before resolves byte for byte as
+  before.
+
 - **A path of a project may start from the root** (`#kits/…`, `#tools/…`, `#core/…`, `#tests/…`; decision of Damien,
   28/11, module-kits: no `../../../`): `crates/scene-format/src/path.rs` `ROOT_ALIASES` (the table of the kits
   repository's package.json `imports`), `root_alias`, `root_alias_error` and `on_disk` (the one rule of a reader of a
