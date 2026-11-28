@@ -1,6 +1,7 @@
 //! A project that includes another `.gripforge` (`includes`: `file`, `as`, `variables`, `hide`, `overrides`), the
 //! variables of a node (`<id>.<name>`), the read of a variable in a property (`{ "$var" }`: `visible`, a node's
-//! variable, `data.scenes[].enabled`), and every code of the format (docs/design/banc-de-demo-gripforge.md § 5).
+//! variable, `data.scenes[].enabled`, a data hook's operands), and every code of the format
+//! (docs/design/banc-de-demo-gripforge.md § 5).
 
 use gripforge_scene_format::include::{resolve_project, resolve_project_with};
 use gripforge_scene_format::project::{pack, validate_project};
@@ -276,6 +277,56 @@ fn var_ref_not_allowed_and_var_unknown() {
     let c = codes(&resolve_project(&p, &files(&[])).1);
     assert!(c.contains(&"var_ref_not_allowed"), "{c:?}");
     assert!(c.contains(&"var_unknown"), "{c:?}");
+}
+
+/// The operands of a data hook (`data.hooks[].set` / `add` / `mul` / `min` / `max` / `patch`) may read a variable, alone
+/// or inside an expression: game.engine reads it when the hook runs. The format leaves them as written.
+#[test]
+fn a_data_hook_operand_may_read_a_variable() {
+    let hooks = json!([
+        { "id": "guard", "hook": "core.weapon.deliver", "mul": { "amount": { "$var": "guardThrough" } } },
+        { "id": "bonus", "hook": "core.weapon.deliver",
+          "add": { "amount": { "$mul": [{ "$field": "amount" }, { "$var": "guardThrough" }] } },
+          "set": { "kind": { "$if": [{ "$gt": [{ "$var": "guardThrough" }, 0.5] }, "heavy", "light"] } },
+          "min": { "amount": { "$var": "guardThrough" } }, "max": { "amount": { "$var": "guardThrough" } },
+          "patch": { "tags": { "append": [{ "$var": "guardThrough" }] } } }
+    ]);
+    let p = json!({ "id": "m", "variables": { "guardThrough": 0.25 }, "data": { "hooks": hooks.clone() } });
+    let (r, issues) = resolve_project(&p, &files(&[]));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(
+        r["data"]["hooks"], hooks,
+        "the operands are left for game.engine"
+    );
+}
+
+/// Elsewhere in a data hook (its `if`, its `match`, its `id`) a `$var` is still not read; an operand that reads a
+/// variable declared nowhere is `var_unknown`.
+#[test]
+fn a_data_hook_reads_a_variable_only_in_its_operands_and_only_a_declared_one() {
+    let p = json!({ "id": "m", "variables": { "a": 1 }, "data": { "hooks": [
+        { "id": "h1", "hook": "x.y", "match": { "kind": { "$var": "a" } }, "mul": { "amount": 2 } },
+        { "id": "h2", "hook": "x.y", "mul": { "amount": { "$var": "nope" } } }
+    ] } });
+    let issues = resolve_project(&p, &files(&[])).1;
+    let c = codes(&issues);
+    assert_eq!(c, vec!["var_ref_not_allowed", "var_unknown"], "{issues:?}");
+}
+
+/// An included file's hook reads its own root variable, renamed `<as>.<name>` like its other reads.
+#[test]
+fn an_included_hook_reads_its_prefixed_variable() {
+    let combat = json!({ "id": "combat", "variables": { "guardThrough": 0.25 },
+        "data": { "hooks": [{ "id": "guard", "hook": "core.weapon.deliver", "mul": { "amount": { "$var": "guardThrough" } } }] } });
+    let list = vec![("combat.gripforge", combat)];
+    let p = json!({ "id": "m", "includes": [{ "file": "combat.gripforge", "as": "rules" }] });
+    let (r, issues) = resolve_project(&p, &files(&list));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(r["variables"]["rules.guardThrough"], json!(0.25));
+    assert_eq!(
+        r["data"]["hooks"][0]["mul"]["amount"],
+        json!({ "$var": "rules.guardThrough" })
+    );
 }
 
 #[test]

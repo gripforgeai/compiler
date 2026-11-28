@@ -1,8 +1,89 @@
 //! Change a JSON text in place, keeping everything else as written: the order of the keys, the layout, the unknown
 //! fields. Used to rewrite a project file (`<name>.gripforge`) or a sub-scene it names after an edit with the smallest
 //! diff (crate::ops): only the bytes of the changed value move. A small parser that keeps the byte span of every value; no other dependency.
+//!
+//! A project file is JSON with comments ([`parse_project`]: `// …` to the end of the line, `/* … */`, never a trailing
+//! comma), so a person or an AI explains its data in place. An edit keeps them: they sit between the values, which are
+//! the only bytes that move; an item added after a member goes after the comment that ends its line, a removed item
+//! takes the comment lines just above it and the one that ends its line.
+
+use std::borrow::Cow;
 
 use serde_json::Value as Json;
+
+/// Where the comments of a JSON text are (`// …` up to the end of the line, the end of the line left out; `/* … */`), as
+/// byte spans, strings left out (an URL keeps its `//`). An unterminated `/*` is not one: the JSON reader then says where.
+fn comment_spans(text: &str) -> Vec<(usize, usize)> {
+    let b = text.as_bytes();
+    let (mut out, mut i, mut in_str) = (Vec::new(), 0, false);
+    while i < b.len() {
+        let c = b[i];
+        if in_str {
+            match c {
+                b'\\' => i += 2,
+                b'"' => {
+                    in_str = false;
+                    i += 1
+                }
+                _ => i += 1,
+            }
+            continue;
+        }
+        match (c, b.get(i + 1)) {
+            (b'"', _) => {
+                in_str = true;
+                i += 1
+            }
+            (b'/', Some(b'/')) => {
+                let end = text[i..].find('\n').map_or(b.len(), |n| i + n);
+                out.push((i, end));
+                i = end;
+            }
+            (b'/', Some(b'*')) => match text[i + 2..].find("*/") {
+                Some(n) => {
+                    out.push((i, i + 2 + n + 2));
+                    i += 2 + n + 2;
+                }
+                None => break,
+            },
+            _ => i += 1,
+        }
+    }
+    out
+}
+
+/// The text with its comments blanked: every byte of a comment becomes a space, its line ends stay, so a line and a
+/// column still name the same place. Borrowed when the text has none.
+pub fn strip_comments(text: &str) -> Cow<'_, str> {
+    let spans = comment_spans(text);
+    if spans.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut out = text.as_bytes().to_vec();
+    for (a, z) in spans {
+        for c in &mut out[a..z] {
+            if !matches!(*c, b'\n' | b'\r') {
+                *c = b' ';
+            }
+        }
+    }
+    Cow::Owned(String::from_utf8(out).expect("only whole comments are blanked"))
+}
+
+/// The comments of a JSON text, as written (an edit that would lose one is refused, crate::ops).
+pub fn comments(text: &str) -> Vec<&str> {
+    comment_spans(text)
+        .into_iter()
+        .map(|(a, z)| &text[a..z])
+        .collect()
+}
+
+/// A project file (`<name>.gripforge`), a file it includes or a scene file it names, read: JSON with comments (`// …` to
+/// the end of the line, `/* … */`), no trailing comma. The one reader of these texts in Rust (gripforge-build,
+/// game.engine, dev.builder, the reference reader of the kits repository): an error keeps its line and column.
+pub fn parse_project(text: &str) -> Result<Json, serde_json::Error> {
+    serde_json::from_str(&strip_comments(text))
+}
 
 /// A value of the text and where it is.
 #[derive(Clone, Debug)]
@@ -41,9 +122,27 @@ struct P<'a> {
 }
 
 impl P<'_> {
+    /// Blanks and comments (the text was read by [`parse_project`] first: a comment is closed).
     fn ws(&mut self) {
-        while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
-            self.i += 1;
+        loop {
+            while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
+                self.i += 1;
+            }
+            match (self.b.get(self.i), self.b.get(self.i + 1)) {
+                (Some(b'/'), Some(b'/')) => {
+                    while self.i < self.b.len() && self.b[self.i] != b'\n' {
+                        self.i += 1;
+                    }
+                }
+                (Some(b'/'), Some(b'*')) => {
+                    self.i += 2;
+                    while self.i < self.b.len() && !self.b[self.i..].starts_with(b"*/") {
+                        self.i += 1;
+                    }
+                    self.i = (self.i + 2).min(self.b.len());
+                }
+                _ => return,
+            }
         }
     }
     fn string(&mut self) -> Result<(), String> {
@@ -128,7 +227,7 @@ impl P<'_> {
                 while self.i < self.b.len()
                     && !matches!(
                         self.b[self.i],
-                        b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r'
+                        b',' | b'}' | b']' | b'/' | b' ' | b'\t' | b'\n' | b'\r'
                     )
                 {
                     self.i += 1;
@@ -148,9 +247,9 @@ impl P<'_> {
     }
 }
 
-/// Parse a JSON text, keeping the span of every value (the text must also be valid for serde_json).
+/// Parse a JSON text with comments ([`parse_project`]), keeping the span of every value.
 pub fn parse(text: &str) -> Result<Span, String> {
-    serde_json::from_str::<Json>(text).map_err(|e| e.to_string())?;
+    parse_project(text).map_err(|e| e.to_string())?;
     let mut p = P {
         b: text.as_bytes(),
         i: 0,
@@ -279,12 +378,16 @@ pub fn set_key(text: &str, root: &Span, path: &[Seg], key: &str, v: &Json) -> Op
     }
     let k = Json::String(key.into());
     match (layout(text, obj, m.first().map(|x| &x.1)), m.last()) {
-        (Some(ind), Some((_, last))) => Some(format!(
-            "{},\n{ind}{k}: {}{}",
-            &text[..last.end],
-            render(v, &ind),
-            &text[last.end..]
-        )),
+        (Some(ind), Some((_, last))) => {
+            let c = after_line_comment(text, last.end);
+            Some(format!(
+                "{},{}\n{ind}{k}: {}{}",
+                &text[..last.end],
+                &text[last.end..c],
+                render(v, &ind),
+                &text[c..]
+            ))
+        }
         (None, Some((_, last))) => Some(format!(
             "{}, {k}: {}{}",
             &text[..last.end],
@@ -326,6 +429,10 @@ pub fn insert_item(
     let ind = lay.clone().unwrap_or_default();
     let body = render(v, &ind);
     if index < items.len() {
+        // On its own lines, before the comment lines that sit above the item.
+        if let (Some(_), Some(ls)) = (&lay, own_lines_start(text, items[index].start)) {
+            return Some(format!("{}{ind}{body},\n{}", &text[..ls], &text[ls..]));
+        }
         let at = items[index].start;
         let sep = if lay.is_some() {
             format!(",\n{ind}")
@@ -335,12 +442,16 @@ pub fn insert_item(
         Some(format!("{}{body}{sep}{}", &text[..at], &text[at..]))
     } else {
         let at = items[items.len() - 1].end;
-        let sep = if lay.is_some() {
-            format!(",\n{ind}")
-        } else {
-            ", ".into()
-        };
-        Some(format!("{}{sep}{body}{}", &text[..at], &text[at..]))
+        if lay.is_some() {
+            let c = after_line_comment(text, at);
+            return Some(format!(
+                "{},{}\n{ind}{body}{}",
+                &text[..at],
+                &text[at..c],
+                &text[c..]
+            ));
+        }
+        Some(format!("{}, {body}{}", &text[..at], &text[at..]))
     }
 }
 
@@ -351,6 +462,11 @@ pub fn remove_item(text: &str, root: &Span, path: &[Seg], index: usize) -> Optio
         return None;
     };
     let it = items.get(index)?;
+    if items.len() > 1 && layout(text, arr, items.first()).is_some() {
+        if let Some(out) = remove_lines(text, items, index) {
+            return Some(out);
+        }
+    }
     let (from, to) = if items.len() == 1 {
         (arr.start + 1, arr.end - 1)
     } else if index + 1 < items.len() {
@@ -359,4 +475,66 @@ pub fn remove_item(text: &str, root: &Span, path: &[Seg], index: usize) -> Optio
         (items[index - 1].end, it.end)
     };
     Some(format!("{}{}", &text[..from], &text[to..]))
+}
+
+/// The end of the `// …` comment that ends the line after `at` (`"a": 1 // why`), or `at`: what is added after a value
+/// goes after its comment, the comma stays on the value.
+fn after_line_comment(text: &str, at: usize) -> usize {
+    let rest = &text[at..];
+    let t = rest.trim_start_matches([' ', '\t']);
+    if t.starts_with("//") {
+        at + (rest.len() - t.len()) + t.find('\n').unwrap_or(t.len())
+    } else {
+        at
+    }
+}
+
+/// The start of the lines of a value that begins its line: the comment lines right above it come with it (they speak
+/// of it). `None` when something else is before it on its line.
+fn own_lines_start(text: &str, start: usize) -> Option<usize> {
+    let mut ls = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    if !text[ls..start].trim().is_empty() {
+        return None;
+    }
+    while ls > 0 {
+        let prev = text[..ls - 1].rfind('\n').map_or(0, |i| i + 1);
+        let line = text[prev..ls - 1].trim();
+        if !(line.starts_with("//") || (line.starts_with("/*") && line.ends_with("*/"))) {
+            break;
+        }
+        ls = prev;
+    }
+    Some(ls)
+}
+
+/// An item on its own lines removed with its comment lines above, its comma and the comment that ends its line; the
+/// comma before it too when it was the last. `None` when the item shares a line with something else.
+fn remove_lines(text: &str, items: &[Span], index: usize) -> Option<String> {
+    let it = &items[index];
+    let from = own_lines_start(text, it.start)?;
+    let skip = |at: usize| at + text[at..].len() - text[at..].trim_start_matches([' ', '\t']).len();
+    let mut to = skip(it.end);
+    let last = index + 1 == items.len();
+    if !last {
+        to = text[to..].starts_with(',').then_some(to + 1)?;
+    }
+    to = skip(after_line_comment(text, to));
+    to += text[to..]
+        .strip_prefix("\r\n")
+        .map(|_| 2)
+        .or_else(|| text[to..].starts_with('\n').then_some(1))?;
+    if !last {
+        return Some(format!("{}{}", &text[..from], &text[to..]));
+    }
+    // The last: the comma of the item before it goes too (the one written right after that item).
+    let comma = skip(items[index - 1].end);
+    if !text[comma..].starts_with(',') {
+        return None;
+    }
+    Some(format!(
+        "{}{}{}",
+        &text[..comma],
+        &text[comma + 1..from],
+        &text[to..]
+    ))
 }

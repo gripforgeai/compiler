@@ -2,7 +2,8 @@
 
 **`gripforge project build`: generate the Rust of a GripForge game.**
 
-`gripforge-build` reads a GripForge project (`project.gripforge`) and the `kit.api.json` of the kits installed in it,
+`gripforge-build` reads a GripForge project (`project.gripforge`, JSON with comments: `//` and `/* … */`, no trailing
+comma) and the `kit.api.json` of the kits installed in it,
 checks it strictly with the common core of the project format, and **generates** the Rust of the game: one
 `init_scene.rs` per scene that calls the kits through their typed accessors, and the crate of the game's module around
 them, with **the game's code that `project.gripforge` declares in `sources`** added to that module. It compiles nothing:

@@ -1,7 +1,8 @@
 //! A project resolved before anything else reads it (docs/design/banc-de-demo-gripforge.md § 5): the `.gripforge`
 //! files it includes (`includes`: `file`, `as`, `variables`, `hide`, `overrides`) merged under the master, the
 //! variables of its nodes made game variables (`<id>.<name>`), and every `{ "$var": "<path>" }` read where the format
-//! allows it (`visible`, a variable's start value, `data.scenes[].enabled`).
+//! allows it (`visible`, a variable's start value, `data.scenes[].enabled`; the operands of a data hook are left as
+//! written, game.engine reads their variables when the hook runs).
 //!
 //! One function for everyone ([`resolve_project`]): the validator and the pack ([`crate::project`]), dev.builder (the
 //! project it is given is already resolved) and gripforge-build. Resolving a resolved project changes nothing, byte
@@ -35,7 +36,7 @@ pub fn resolve_project_with(project: &Json, files: Files, max_depth: usize) -> (
     let from_instances = instances::instances(&mut p, &mut issues);
     hoist_node_variables(&mut p, &mut issues);
     instances::add_variables(&mut p, from_instances);
-    check_var_places(&p, "", None, &mut issues);
+    check_var_places(&p, "", None, &p, &mut issues);
     resolve_relays(&mut p, &mut issues);
     enabled_scenes(&mut p, &mut issues);
     bind_visible(&mut p, &mut issues);
@@ -638,29 +639,48 @@ fn hoist_node_variables(p: &mut Json, issues: &mut Vec<Issue>) {
     }
 }
 
-/// A `$var` outside its places (`visible`, a variable's value, a scene's `enabled`): `var_ref_not_allowed`.
-fn check_var_places(v: &Json, at: &str, parent: Option<&str>, issues: &mut Vec<Issue>) {
+/// A `$var` outside its places (`visible`, a variable's value, a scene's `enabled`, a data hook's operands):
+/// `var_ref_not_allowed`. A data hook's operand is not resolved here: game.engine reads the variable when the hook runs;
+/// the format checks only that it is declared (`var_unknown`).
+fn check_var_places(v: &Json, at: &str, parent: Option<&str>, p: &Json, issues: &mut Vec<Issue>) {
     match v {
         Json::Object(o) => {
-            if o.contains_key("$var") {
-                let allowed = matches!(parent, Some("visible") | Some("enabled"))
+            if let Some(r) = o.get("$var") {
+                let operand = in_hook_operand(at);
+                let allowed = operand
+                    || matches!(parent, Some("visible") | Some("enabled"))
                     || (at.starts_with("/variables/") && at.matches('/').count() == 2);
                 if !allowed {
-                    issues.push(Issue::error("var_ref_not_allowed", format!("{{ \"$var\" }} is read at {at}, where the format does not read it"), "read a variable only in visible, in a variable's start value or in data.scenes[].enabled").at("", at));
+                    issues.push(Issue::error("var_ref_not_allowed", format!("{{ \"$var\" }} is read at {at}, where the format does not read it"), "read a variable only in visible, in a variable's start value, in data.scenes[].enabled or in a data hook's operands (set, add, mul, min, max, patch)").at("", at));
+                } else if let (true, Some(r)) = (operand, r.as_str()) {
+                    if start_value(p, r).is_none() {
+                        issues.push(unknown(r).at("", at));
+                    }
                 }
                 return;
             }
             for (k, x) in o {
-                check_var_places(x, &format!("{at}/{k}"), Some(k), issues);
+                check_var_places(x, &format!("{at}/{k}"), Some(k), p, issues);
             }
         }
         Json::Array(a) => {
             for (i, x) in a.iter().enumerate() {
-                check_var_places(x, &format!("{at}/{i}"), None, issues);
+                check_var_places(x, &format!("{at}/{i}"), None, p, issues);
             }
         }
         _ => {}
     }
+}
+
+/// Whether a place is in an operand of a data hook (`/data/hooks/<i>/set|add|mul|min|max|patch/…`), at any depth of
+/// an expression: what game.engine evaluates when the hook runs (`data_tap_answer`), the variables read at that moment.
+fn in_hook_operand(at: &str) -> bool {
+    let mut parts = at.split('/').skip(1);
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some("data"), Some("hooks"), Some(i), Some("set" | "add" | "mul" | "min" | "max" | "patch"))
+            if i.parse::<usize>().is_ok()
+    )
 }
 
 pub(crate) fn var_ref(v: &Json) -> Option<&str> {
