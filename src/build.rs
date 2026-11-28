@@ -15,7 +15,7 @@ use crate::access::resolve;
 use crate::crate_gen::{sdk_of, write_crate, GAME_MODULE};
 use crate::json::pretty;
 use crate::project::{
-    find_kits_dir, kit_folders, project_file, project_files, read_json, BuildError,
+    find_kits_dir, kit_folders, project_file, project_files, read_project, BuildError,
 };
 use serde_json::{json, Map, Value as Json};
 use std::path::{Path, PathBuf};
@@ -85,7 +85,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     let t0 = Instant::now();
     let read = (|| -> Result<_, BuildError> {
-        let project = read_json(&file, "file_not_json")?;
+        let project = read_project(&file, "file_not_json")?;
         let files = project_files(&project, &dir)?;
         let kits_dir = o.kits_path.clone().or_else(|| find_kits_dir(&dir));
         let folders = kit_folders(kits_dir.as_deref())?;
@@ -274,7 +274,7 @@ pub fn resolved(o: &BuildOptions) -> Json {
     let read = (|| -> Result<_, BuildError> {
         let file = project_file(o.project.as_deref())?;
         let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
-        let project = read_json(&file, "file_not_json")?;
+        let project = read_project(&file, "file_not_json")?;
         let files = project_files(&project, &dir)?;
         let kits_dir = o.kits_path.clone().or_else(|| find_kits_dir(&dir));
         let kits: Vec<Json> = kit_folders(kits_dir.as_deref())?

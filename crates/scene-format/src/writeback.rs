@@ -98,7 +98,7 @@ pub fn apply_in_project(
             "give the texts of the project: { \"<project path>\": \"<its content>\" } (a kit never reads the disk)",
         )
     })?;
-    let doc: Json = serde_json::from_str(text).map_err(|e| {
+    let doc: Json = jsontext::parse_project(text).map_err(|e| {
         bad(
             "file_invalid",
             format!("{project} is not valid JSON ({e})"),
