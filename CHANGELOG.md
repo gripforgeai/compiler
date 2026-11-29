@@ -2,6 +2,19 @@
 
 ## [Unreleased] (0.1.2)
 
+- **`gripforge-build` checks the kits the project installs against what they need, with the function of the start**
+  (decision of Damien 29/11, module-kits lot 11): `--check` and the build call `kits::check_required`
+  (`crates/scene-format/src/kits.rs`), the one copy the gateways, the page's wasm and dev.builder call when a game
+  starts, on the `installed` of the project resolved and the `kit.api.json` the build already reads. A lack is the
+  error `kit_required`, the message of the gateways word for word (the kit, what it lacks, the target), field
+  `installed`; nothing is written. New option **`--target <target>`** (repeatable; `targets` of the op `check` of the
+  core): without it, the targets a build makes, `bevy-web` and `bevy` (`core::DEFAULT_TARGETS`), said on the line of
+  the result and in the `check` step of the report; `server` for a game played as the server of its match. No new
+  rule: a call. **What changes for a project already written**: a project that misses a kit its kits need for Bevy
+  (game.engine without `core.scene` or `core.render`) now fails `--check` and the build, as it already failed at the
+  start; add the kit to `installed`. The example room installs `core.scene` and `core.render` (their `kit.api.json`
+  and accessors copied from module-kits `merge/lot11`, game.engine's card names `core.render` as module-kits does).
+
 - **`kit_required` judges for the target of the moment, `server` included** (decision of Damien 29/11, option B,
   module-kits lot 11): `kits::SERVER_TARGET` (`"server"`) names a game played as the server of its match, the same
   `project.gripforge` as the client run without a window (the native player's `--serve`). A dependency limited to
