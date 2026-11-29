@@ -343,6 +343,58 @@
      ]
     },
     {
+     "id": "gfnode_visitor",
+     "on": "visitor",
+     "rules": [
+      {
+       "when": {
+        "event": "room.walk_in"
+       },
+       "then": [
+        {
+         "teleport": {
+          "entity": {
+           "tag": "visitor"
+          },
+          "to": [
+           0,
+           0.8,
+           -8
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "gfnode_hall_door",
+     "on": "hall_door",
+     "rules": [
+      {
+       "when": {
+        "interact": "hall_door"
+       },
+       "then": [
+        {
+         "set_state": {
+          "door": "open"
+         },
+         "on": "hall_door"
+        }
+       ],
+       "if": [
+        {
+         "state": {
+          "door": "closed"
+         },
+         "on": "hall_door"
+        }
+       ]
+      }
+     ]
+    },
+    {
      "id": "gfscene_level",
      "on": "scene:level",
      "rules": [
@@ -364,46 +416,6 @@
           "path": "room.doors",
           "delta": 1
          }
-        }
-       ]
-      },
-      {
-       "when": {
-        "event": "room.walk_in"
-       },
-       "then": [
-        {
-         "teleport": {
-          "entity": {
-           "tag": "visitor"
-          },
-          "to": [
-           0,
-           0.8,
-           -8
-          ]
-         }
-        }
-       ]
-      },
-      {
-       "when": {
-        "interact": "hall_door"
-       },
-       "then": [
-        {
-         "set_state": {
-          "door": "open"
-         },
-         "on": "hall_door"
-        }
-       ],
-       "if": [
-        {
-         "state": {
-          "door": "closed"
-         },
-         "on": "hall_door"
         }
        ]
       }
