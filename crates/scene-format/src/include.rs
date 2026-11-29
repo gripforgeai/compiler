@@ -1,5 +1,6 @@
 //! A project resolved before anything else reads it (docs/design/banc-de-demo-gripforge.md § 5): the `.gripforge`
-//! files it includes (`includes`: `file`, `as`, `variables`, `hide`, `overrides`) merged under the master, the
+//! files it includes (`includes`: `file`, `as`, `variables`, `hide`, `overrides`) merged under the master (the game's
+//! declarations of variables, `vars`, united by `path`; one of a variable of an included file renamed with it), the
 //! variables of its nodes made game variables (`<id>.<name>`), and every `{ "$var": "<path>" }` read where the format
 //! allows it (`visible`, a variable's start value, `data.scenes[].enabled`; the operands of a data hook are left as
 //! written, game.engine reads their variables when the hook runs).
@@ -175,6 +176,8 @@ fn expand(
     if let Some(o) = own.as_object_mut() {
         o.remove("includes");
     }
+    // Each file is the master of its own expansion once: what it declares is checked there, said once.
+    check_vars(&own, path, issues);
     merge_project(&mut acc, &own, true, path, issues);
     acc
 }
@@ -188,6 +191,21 @@ fn prefixed(mut sub: Json, prefix: &str, dir: &str, files: Files) -> Json {
         .map(|v| v.keys().cloned().collect())
         .unwrap_or_default();
     rename_vars(&mut sub, &names, prefix);
+    // A declaration (`vars`) of one of its variables follows the variable's name; any other path is kept as written.
+    for v in sub
+        .get_mut("vars")
+        .and_then(Json::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(path) = v
+            .get("path")
+            .and_then(Json::as_str)
+            .filter(|p| names.iter().any(|n| n == p))
+        {
+            v["path"] = json!(format!("{prefix}.{path}"));
+        }
+    }
     if let Some(v) = sub.get_mut("variables").and_then(Json::as_object_mut) {
         *v = std::mem::take(v)
             .into_iter()
@@ -492,6 +510,23 @@ fn merge_project(acc: &mut Json, doc: &Json, master: bool, file: &str, issues: &
                     }
                 }
             }
+            "vars" => {
+                let l = acc.as_object_mut().unwrap().entry(k).or_insert(json!([]));
+                let Some(a) = l.as_array_mut() else { continue };
+                // An entry without its path is not read (`vars_invalid`, said by check_vars).
+                for d in v
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|d| d.get("path").and_then(Json::as_str).is_some())
+                {
+                    match a.iter().find(|x| x.get("path") == d.get("path")) {
+                        Some(old) if old == d => {}
+                        Some(_) => issues.push(conflict(file, format!("the var {}", d["path"]))),
+                        None => a.push(d.clone()),
+                    }
+                }
+            }
             "data" => merge_data(acc, v, master, file, issues),
             _ if master || acc.get(k).is_none() => {
                 acc[k] = v.clone();
@@ -500,6 +535,42 @@ fn merge_project(acc: &mut Json, doc: &Json, master: bool, file: &str, issues: &
             _ if acc.get(k) != Some(v) => issues.push(conflict(file, format!("the key {k}"))),
             _ => {}
         }
+    }
+}
+
+/// The game's own variables (`vars`): a list of entries in the form of `vars[]` of a kit.api.json (`path`, `type`,
+/// `derived`, `label`...), each with its `path` (`vars_invalid` otherwise). The old place (`schema.vars`, `schema` an
+/// object) is said (`schema_vars_moved`), never lost in silence: `schema` is the format's version.
+fn check_vars(o: &Json, file: &str, issues: &mut Vec<Issue>) {
+    if o.get("schema").and_then(|s| s.get("vars")).is_some() {
+        issues.push(
+            Issue::warning(
+                "schema_vars_moved",
+                "schema.vars is not read: schema is the version of the format, the game declares its variables in vars",
+                "move the list to \"vars\" at the top of the project (the same entries: path, type, derived, label), and leave \"schema\" out",
+            )
+            .in_file(file)
+            .at("", "schema.vars"),
+        );
+    }
+    let Some(v) = o.get("vars") else { return };
+    let ok = v.as_array().is_some_and(|l| {
+        l.iter().all(|e| {
+            e.get("path")
+                .and_then(Json::as_str)
+                .is_some_and(|p| !p.is_empty())
+        })
+    });
+    if !ok {
+        issues.push(
+            Issue::warning(
+                "vars_invalid",
+                "vars is not a list of entries with a path: it is not read",
+                "write vars as a list: [{ \"path\": \"player.mood\", \"type\": \"string\", \"derived\": true }]",
+            )
+            .in_file(file)
+            .at("", "vars"),
+        );
     }
 }
 
