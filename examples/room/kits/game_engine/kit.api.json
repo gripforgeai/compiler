@@ -9,6 +9,12 @@
       "range": "^1",
       "targets": ["bevy","bevy-web"],
       "reason": "On Bevy, core.scene loads the native part of the scenes, as a plugin. Godot, Unity and Unreal have their own scenes, driven by their gateway."
+    },
+    {
+      "kit": "core.render",
+      "range": "*",
+      "targets": ["bevy","bevy-web"],
+      "reason": "On Bevy, core.render draws the reflection of the entities (its presentation module, at the render tick). Godot, Unity and Unreal draw it by their gateway. A dedicated server loads neither."
     }
   ],
   "provides": [

@@ -1,0 +1,44 @@
+{
+  "schema": "gripforge.kit-api/1",
+  "id": "core.render",
+  "version": "0.1.0",
+  "roles": ["client"],
+  "requires": ["game.engine"],
+  "dependencies": [],
+  "provides": [
+    {
+      "id": "core.render",
+      "version": "0.1.0",
+      "description": "The reflection of game.engine's entities, at the render tick (docs/design/core-render.md): the table state → reflection of each instance (reflect, bind), the size and the turn of its model, the gap under its body, its morphs and attachments, sent to the player by neutral commands. No logic module: one presentation module (kits/core_render/present) and the pure resolution it shares with game.engine's collision (gfkit-core-render-resolve). A dedicated server does not load it."
+    }
+  ],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "tick": {
+        "type": "object",
+        "properties": {
+          "interpolate": {
+            "type": "boolean",
+            "default": true,
+            "description": "The global default of `interpolate` (props.interpolate of an archetype or an instance wins): read at the render tick, told to the player only for an instance that differs. Moved as it was from the config of game.engine (to rename: Q8 of docs/design/core-render.md)."
+          }
+        }
+      },
+      "placement": {
+        "type": "object",
+        "properties": {
+          "auto": {
+            "description": "The automatic placement of the models by kind: true | false | { enabled?, kinds?: { kind: mode | null } } (present/src/size.rs `Auto`). Moved as it was from the config of game.engine."
+          }
+        }
+      }
+    }
+  },
+  "defaults": {},
+  "events": [],
+  "services": {"core.render":{"methods":[],"capabilityOnly":true}},
+  "engine": {"role":"view"},
+  "site": "site",
+  "demo": {"config":"kits/game_engine/demo"}
+}

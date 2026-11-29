@@ -20,6 +20,12 @@
       "id": "dev.builder"
     },
     {
+      "id": "core.scene"
+    },
+    {
+      "id": "core.render"
+    },
+    {
       "id": "core.light"
     },
     {
