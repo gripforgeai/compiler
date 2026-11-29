@@ -15,7 +15,9 @@ use std::cell::RefCell;
 /// editors only (the path of gripforge.full.schema.json, docs/ecrire-un-projet.md), kept and never read; `sources`
 /// lists the Rust files of the game's code (crate::sources), compiled into game.main, not packed into the game; `vars`
 /// declares the game's variables as a kit's `vars[]` does (`path`, `type`, `derived`...: a derived one is left out of a
-/// save and a replay), `schema` being the version of the format (crate::include::check_vars).
+/// save and a replay); `columns` adds the game's columns to the entity rows as a kit's `gameSchema.columns` does and
+/// `rights` narrows who reads and writes a column (crate::include::check_columns); `schema` being the version of the
+/// format (crate::include::check_vars).
 const PROJECT_KEYS: &[&str] = &[
     "$schema",
     "sources",
@@ -25,6 +27,8 @@ const PROJECT_KEYS: &[&str] = &[
     "bindings",
     "variables",
     "vars",
+    "columns",
+    "rights",
     "data",
     "preset",
     "schema",
