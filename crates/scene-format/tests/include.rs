@@ -547,3 +547,81 @@ fn a_library_of_sub_scenes_is_carried() {
         "carried: {out}"
     );
 }
+
+/// The game's own variables (`vars`, the form of `vars[]` in a kit.api.json): kept by the resolution and the pack, never
+/// a `field_unknown`; `schema` stays the format's version.
+#[test]
+fn the_game_declares_its_vars_and_the_pack_keeps_them() {
+    let list = disk();
+    let mut m = master(json!({ "file": "../base/salle.gripforge", "as": "salle" }));
+    let vars = json!([
+        { "path": "player.mood", "type": "string", "derived": true, "label": "Mood" },
+        { "path": "player.hp", "type": "number" }
+    ]);
+    m["vars"] = vars.clone();
+    let (r, issues) = resolve_project(&m, &files(&list));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(r["vars"], vars);
+    let issues = validate_project(&m, &files(&list), &Registry::base());
+    assert!(!codes(&issues).contains(&"field_unknown"), "{issues:?}");
+    let version = |_: &str| Some("0.1.0".to_string());
+    let game = pack(&m, &files(&list), &Registry::base(), &version).expect("packed");
+    assert_eq!(game["project"]["vars"], vars);
+    assert_eq!(game["project"]["schema"], json!("gripforge.gameproject/1"));
+}
+
+/// The `vars` of an included file are united with the master's by `path`, as its neighbours (`variables`): the same
+/// entry twice is one, a path given twice with two entries is an `include_conflict`.
+#[test]
+fn vars_are_united_across_includes_and_a_path_given_twice_is_a_conflict() {
+    let mut list = disk();
+    // `pilier` is a variable of the included file: its declaration is renamed with it (`salle.pilier`).
+    list[0].1["vars"] = json!([
+        { "path": "salle.lit", "type": "bool", "derived": true },
+        { "path": "pilier", "type": "bool", "derived": true }
+    ]);
+    let mut m = master(json!({ "file": "../base/salle.gripforge", "as": "salle" }));
+    m["vars"] = json!([
+        { "path": "salle.lit", "type": "bool", "derived": true },
+        { "path": "player.mood", "type": "string", "derived": true }
+    ]);
+    let (r, issues) = resolve_project(&m, &files(&list));
+    assert!(issues.is_empty(), "{issues:?}");
+    let paths: Vec<&str> = r["vars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, vec!["salle.lit", "salle.pilier", "player.mood"]);
+    m["vars"] = json!([{ "path": "salle.lit", "type": "number" }]);
+    let (_, issues) = resolve_project(&m, &files(&list));
+    assert_eq!(codes(&issues), vec!["include_conflict"]);
+}
+
+/// The old form (`schema` an object with `vars`) is said, never lost in silence: `schema` is the format's version, the
+/// game's variables are `vars`.
+#[test]
+fn schema_vars_is_said() {
+    let p = json!({ "id": "m", "schema": { "vars": [{ "path": "player.mood", "derived": true }] },
+        "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
+    let (_, issues) = resolve_project(&p, &files(&[]));
+    assert_eq!(codes(&issues), vec!["schema_vars_moved"]);
+    assert_eq!(issues[0].field, "schema.vars");
+    assert!(!issues[0].is_error());
+}
+
+/// `vars` is a list of entries, each with its `path`: anything else is said.
+#[test]
+fn vars_invalid() {
+    for bad in [
+        json!({ "player.mood": {} }),
+        json!([{ "type": "number" }]),
+        json!(["player.mood"]),
+    ] {
+        let p =
+            json!({ "id": "m", "vars": bad, "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
+        let (_, issues) = resolve_project(&p, &files(&[]));
+        assert_eq!(codes(&issues), vec!["vars_invalid"], "{p}");
+    }
+}
