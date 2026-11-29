@@ -137,6 +137,17 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                 }
             }
             let id = id_of(n);
+            let dropped = if !n.visible {
+                calc_dropped(n, "this node is hidden (visible: false, or a parent of it), nothing of it is placed",
+                    "show the node, or declare the state on a node that is shown")
+            } else {
+                calc_dropped(
+                    n,
+                    "a kit places this node (its section), game.engine gives it no instance",
+                    "declare the state on a group above it, which is its entity",
+                )
+            };
+            out.issues.extend(dropped);
             for (i, b) in bindings_of(n) {
                 if !n.visible {
                     out.issues.push(iss(Issue::warning(
@@ -236,6 +247,8 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                 }
                 if states.is_some() && ge.contains_key("archetype") {
                     out.issues.push(iss(Issue::warning("states_ignored", "this node names its archetype: the states it declares are not read, the archetype's are", "declare the states on the archetype, or remove kits.game.engine.archetype so the node's own archetype carries them")));
+                    out.issues
+                        .extend(calc_dropped(n, NAMED_ARCHETYPE, NAMED_ARCHETYPE_FIX));
                 }
                 if ge.contains_key("archetype") && n.raw.get(&n.ty).is_some_and(Json::is_object) {
                     // The look the node writes (its shape, its material) is the instance's, over its archetype's: the
@@ -287,6 +300,8 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                 if ge.contains_key("archetype") {
                     if states.is_some() {
                         out.issues.push(iss(Issue::warning("states_ignored", "this node names its archetype: the states it declares are not read, the archetype's are", "declare the states on the archetype, or remove kits.game.engine.archetype so the node's own archetype carries them")));
+                        out.issues
+                            .extend(calc_dropped(n, NAMED_ARCHETYPE, NAMED_ARCHETYPE_FIX));
                     }
                 } else {
                     let arch = format!("gfscene_{id}");
@@ -317,11 +332,13 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                 out.issues.push(iss(Issue::warning("section_ignored", format!("an entry of game.engine is a place and a heading: its kits.\"game.engine\" section ({}) is not read", ge.keys().cloned().collect::<Vec<_>>().join(", ")), "remove the section, or make the node a model, a shape or a group (an entity)")));
                 if states.is_some() {
                     out.issues.push(iss(Issue::warning("states_not_kept", "an entry or a zone of game.engine holds no states: the states of this node are not read", "put the states on a group above it, or on a model or shape node")));
+                    out.issues.extend(calc_dropped(n, NOT_KEPT, NOT_KEPT_FIX));
                 }
                 entries.push(entry_of(n, &id, yaw));
             }
             "entry" | "zone" if states.is_some() => {
                 out.issues.push(iss(Issue::warning("states_not_kept", "an entry or a zone of game.engine holds no states: the states of this node are not read", "put the states on a group above it, or on a model or shape node")));
+                out.issues.extend(calc_dropped(n, NOT_KEPT, NOT_KEPT_FIX));
                 if lowers == "zone" {
                     zones.push(zone_of(n, &id, ge));
                 } else {
@@ -388,6 +405,36 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
         out.scripts.push(json!({ "id": format!("gfscene_{scene}"), "on": format!("scene:{scene}"), "rules": scene_rules }));
     }
     out
+}
+
+/// Why a node that names its archetype does not carry its own derived states.
+const NAMED_ARCHETYPE: &str = "this node names its archetype, whose states its instance has";
+/// What to write instead (a node that names its archetype).
+const NAMED_ARCHETYPE_FIX: &str = "declare the derived state on the archetype, or remove kits.game.engine.archetype so the node's own archetype carries it";
+/// Why an entry or a zone does not carry derived states.
+const NOT_KEPT: &str = "an entry or a zone of game.engine is no instance";
+/// What to write instead (an entry or a zone).
+const NOT_KEPT_FIX: &str =
+    "declare the derived state on a group above it, or on a model or shape node";
+
+/// The error for a node whose derived states computed by a formula (`derived.calc`) cannot be given to game.engine:
+/// a formula is computed on the node's own instance (`self`), which `why` says the node does not get. Never a
+/// silence (the state would not exist, and what reads it would read nothing); none when it declares no formula.
+fn calc_dropped(n: &Node, why: &str, fix: &str) -> Option<Issue> {
+    let names = crate::states::calc_states(n);
+    let first = names.first()?;
+    Some(
+        Issue::error(
+            "derived_calc_dropped",
+            format!(
+                "the derived state {} (derived.calc) cannot be given to game.engine: {why}",
+                names.join(", ")
+            ),
+            fix,
+        )
+        .in_file(&n.file)
+        .at(&n.path, &format!("entity.states.{first}")),
+    )
 }
 
 /// The bindings of a node (`on`), with their index.

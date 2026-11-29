@@ -1,6 +1,6 @@
 //! The states of an element of a scene and its reflection, written as docs/entites-et-rendu.md and game.engine write
 //! them (one writing): `entity.states` (game.engine's declarations: `{ values, default? }`, `{ default }`,
-//! `{ derived: { var | component | expr | hook } }`), `entity.bind` (`[{ node?, property, from, factor? }]`: a render
+//! `{ derived: { calc | var | component | expr | hook } }`), `entity.bind` (`[{ node?, property, from, factor? }]`: a render
 //! value of a node of the subtree follows a number state) and `reflect` (`[{ when, set, transition? }]`: `when` names
 //! states, `set` names nodes of the element's subtree, `""` the element itself, every rule that holds in order, the
 //! last one wins on a property). Written new (no source to copy).
@@ -44,7 +44,8 @@ pub const BIND_PROPS: &[&str] = &[
 ];
 
 /// The sources a derived state reads (game.engine's; 1.31: `calc`, a formula over the states whose names
-/// game.engine resolves and checks when it compiles the game, docs/regles-calculees.md).
+/// game.engine resolves and checks when it compiles the game, docs/regles-calculees.md). On a node, a `calc` is
+/// computed on the node's own instance: `self` (and a bare name) is its state, `self.entity` its entity.
 pub const DERIVED_SOURCES: &[&str] = &["var", "component", "expr", "hook", "calc"];
 
 /// The states a node declares, when it declares any (`entity.states`, a non-empty object).
@@ -54,6 +55,22 @@ pub fn declared(n: &Node) -> Option<&Map<String, Json>> {
         .and_then(|e| e.get("states"))
         .and_then(Json::as_object)
         .filter(|s| !s.is_empty())
+}
+
+/// Whether a declaration is a derived state computed by a formula (`{ derived: { calc } }`).
+pub fn is_calc(decl: &Json) -> bool {
+    decl.get("derived").and_then(|d| d.get("calc")).is_some()
+}
+
+/// The derived states a node declares by a formula (`derived.calc`), by name: they need the node's own instance in
+/// game.engine (`self` in the formula), so the lowering says it, as an error, when the node gets none.
+pub fn calc_states(n: &Node) -> Vec<&str> {
+    declared(n)
+        .into_iter()
+        .flatten()
+        .filter(|(_, d)| is_calc(d))
+        .map(|(k, _)| k.as_str())
+        .collect()
 }
 
 /// The rules of the node's reflection (`reflect`), empty when it has none.
@@ -83,7 +100,9 @@ pub fn is_element(n: &Node) -> bool {
 pub struct Engine {
     /// The declarations game.engine reads (`archetype.states`), as written.
     pub decls: Map<String, Json>,
-    /// The game variables the derived states read (`derived.var`, the `var` of `derived.expr`), to watch them.
+    /// The game variables the derived states read (`derived.var`, the `var` of `derived.expr`), to watch them. Not
+    /// those of a formula (`derived.calc`): game.engine lists what it reads (`var.<path>`, other states,
+    /// `self.entity`) and tells each change by `game.engine.state.derived`, which dev.builder listens to.
     pub vars: Vec<String>,
     /// The states left out, with the reason.
     pub left: Vec<(String, String)>,

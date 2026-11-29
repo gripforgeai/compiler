@@ -3,7 +3,7 @@
 //! (docs/dev-builder.md « Un validateur tolérant »). Run once the tree is resolved, so a rule may name any node of
 //! the element's subtree, sub-scenes included. Written new.
 
-use super::{declared, target, to_engine, under, warn, BIND_PROPS, SET_PROPS};
+use super::{declared, is_calc, target, to_engine, under, warn, BIND_PROPS, SET_PROPS};
 use crate::issue::Issue;
 use crate::tree::{Node, Tree};
 use serde_json::{Map, Value as Json};
@@ -61,8 +61,22 @@ fn entity(n: &Node, raw: &Json, out: &mut Vec<Issue>) {
         return;
     };
     for (name, why) in to_engine(all).left {
-        out.push(warn(n, &format!("entity.states.{name}"), "state_invalid", format!("the state {name} is left out: {why}"),
-            "write { \"values\": [...] }, { \"default\": ... } or { \"derived\": { \"var\" | \"component\" | \"expr\" | \"hook\": ... } } (kits/game_engine/README.md)"));
+        let field = format!("entity.states.{name}");
+        if all.get(&name).is_some_and(is_calc) {
+            // A formula left out is never a silence: an error, the node's derived state would not exist.
+            out.push(
+                Issue::error(
+                    "derived_calc_invalid",
+                    format!("the derived state {name} (derived.calc) cannot be given to game.engine: {why}"),
+                    "write { \"derived\": { \"calc\": \"<formula>\" } } alone, a non-empty formula over the node's states (self.<state>, self.entity), other instances (<id>.<state>) and var.<path> (docs/regles-calculees.md)",
+                )
+                .at(&n.path, &field)
+                .in_file(&n.file),
+            );
+            continue;
+        }
+        out.push(warn(n, &field, "state_invalid", format!("the state {name} is left out: {why}"),
+            "write { \"values\": [...] }, { \"default\": ... } or { \"derived\": { \"calc\" | \"var\" | \"component\" | \"expr\" | \"hook\": ... } } (kits/game_engine/README.md)"));
     }
 }
 
