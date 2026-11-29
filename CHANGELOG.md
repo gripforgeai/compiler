@@ -2,6 +2,21 @@
 
 ## [Unreleased] (0.1.2)
 
+- **A node may declare a derived state computed by a formula, on its own entity** (decision of Damien, 29/11, lot 10,
+  found writing the template third-person-lockon): `entity.states.<name>: { "derived": { "calc": "<formula>" } }` on a
+  scene node goes to game.engine as written, on the archetype of the node's own instance (`gfscene_<id>`), where game.engine
+  compiles it like any derived state of an archetype (docs/regles-calculees.md of module-kits): `self.<state>` (or a bare
+  name) reads the node's states, `self.entity` its entity, `<id>.<state>` another instance, `var.<path>` a variable. The
+  format already read it (`states::DERIVED_SOURCES`); what changes:
+  - never a silence: a formula left out is an **error**, `derived_calc_invalid` (the validator: an empty formula, a
+    `default` or `values` beside it), and a node whose formula cannot reach game.engine because it gets no instance of
+    its own is an **error**, `derived_calc_dropped` (the lowering: a hidden node, a node a kit places, a node that names
+    its archetype, an entry, a zone), with its fix; the warnings of the other states stay (`state_invalid`,
+    `states_ignored`, `states_not_kept`);
+  - `states::is_calc`, `states::calc_states` (the formulas a node declares); `Engine.vars` stays the variables of
+    `derived.var` / `derived.expr`: what a formula reads is game.engine's to list, and dev.builder re-poses the reflection
+    on `game.engine.state.derived` (module-kits, the twin PR).
+
 - **A node that game.engine must know becomes its entity, with its look and its own script; what cannot be given to
   game.engine is said** (decision of Damien, 29/11, after module-kits lot 9: three rules of game.engine were left out in
   silence that night; `crates/scene-format/src/lower.rs`, which dev.builder and game.engine call too):
