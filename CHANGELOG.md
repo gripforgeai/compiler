@@ -20,8 +20,26 @@
   - new warnings, never a silence: `binding_dropped` (a hidden node's bindings, before left out with the node),
     `binding_needs_entity` (a binding of a node without an entity that aims at it: `self`, `interact`, `set_state` or
     `state` without `on`; it is still given, game.engine says why it refuses it), `section_ignored` (the
-    `kits."game.engine"` section of an entry). The bindings of a node without an entity (a group, a light, a node a kit
-    places) are given to the scene's script, where they were left out.
+    `kits."game.engine"` section of an entry, or of a node a kit places), `states_not_kept` also for a node a kit places
+    (it has no entity of game.engine: its states are not read), `binding_dropped` also for the bindings of a model node
+    left out for want of an asset. The bindings of a node without an entity (a group, a light, a node a kit places) are
+    given to the scene's script, where they were left out;
+  - the look of a node has one list of keys (`look_of`): the asset of the archetype made from a node is its file (`slot`)
+    and that look, the same keys `set.model` receives when the node names its archetype.
+
+  **What changes for a game already written** (to read before updating):
+  - **the order of the rules**: every entity's script (`gfnode_<id>`) comes before the scene's (`gfscene_<scene>`), so
+    the rules of the zones, of the entries, of the nodes without an entity and of the scene itself now run **after**
+    those of the entities on the same event (they ran in the order of the nodes, all in one script). A game whose zone
+    rule and entity rule answer the same event in a given order must not rely on the old order;
+  - **the ids of the rules and the keys of `once` change**: a binding of an entity moves from `gfscene_<scene>` to
+    `gfnode_<id>`, so its rule id and the key game.engine keeps for a `once` rule change with it. A save made before
+    remembers the old key: a `once` rule already played in that save **can play again** (its "already played" is
+    lost). Nothing migrates it (no backward compatibility in the refonte);
+  - **a choice, silent on purpose**: a model node that names its archetype keeps the archetype's file; the file the node
+    writes (`model.asset`) is not read and no warning says it (game.engine reads the file of an instance from its
+    archetype). On the bench of
+    module-kits, 154 nodes write such a file, 82 of them `Joueur`.
   A scene without such nodes lowers as before, but for the order of its scripts.
 
 - **A project file accepts comments** (decision of Damien, 28/11, lot 9: a template, a game written by an AI or a person

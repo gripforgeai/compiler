@@ -815,3 +815,167 @@ fn what_cannot_be_given_to_game_engine_is_said_never_left_out_in_silence() {
         "a node without an entity keeps its bindings"
     );
 }
+
+#[test]
+fn a_model_node_that_names_its_archetype_gives_the_instance_its_material_never_its_file() {
+    let scene = json!({ "requires": ["game.engine"], "nodes": [
+        { "name": "Hero", "id": "hero", "type": "model",
+          "model": { "asset": "models/other.glb", "material": { "color": "#3a7bd5" } },
+          "kits": { "game.engine": { "archetype": "player" } } },
+        { "name": "Statue", "type": "model", "model": { "asset": "models/statue.glb" },
+          "kits": { "game.engine": { "archetype": "statue" } } }
+    ] });
+    let list = [("s.gfscene", scene)];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    assert!(
+        l.issues.is_empty(),
+        "the file of a model that names its archetype is its archetype's, by design: {:?}",
+        l.issues
+    );
+    let inst = l.content["instances"].as_array().unwrap();
+    assert_eq!(
+        inst[0]["set"],
+        json!({ "model": { "material": { "color": "#3a7bd5" } } }),
+        "a model node's material is the instance's; its file is not given (game.engine reads it from the archetype)"
+    );
+    assert!(
+        inst[1].get("set").is_none(),
+        "a model node that writes no material keeps its archetype's look: {}",
+        inst[1]
+    );
+    assert!(l.archetypes.is_empty(), "{:?}", l.archetypes);
+}
+
+#[test]
+fn a_node_hidden_by_its_parent_gives_nothing_and_its_bindings_are_said() {
+    let scene = json!({ "requires": ["game.engine"], "nodes": [
+        { "name": "Attic", "type": "group", "visible": false, "children": [
+            { "name": "Chest", "type": "shape",
+              "on": [{ "when": "event", "event": "room.open", "do": [{ "emit": { "topic": "room.chest" } }] }] }
+        ] }
+    ] });
+    let list = [("s.gfscene", scene)];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    let said: Vec<(&str, &str)> = l.issues.iter().map(|i| (i.code, i.node.as_str())).collect();
+    assert_eq!(said, [("binding_dropped", "Attic/Chest")], "{:?}", l.issues);
+    assert!(l.content.get("instances").is_none(), "{:?}", l.content);
+    assert!(l.scripts.is_empty(), "{:?}", l.scripts);
+}
+
+#[test]
+fn a_binding_that_aims_at_a_node_without_an_entity_is_said_for_interact_self_entity_and_on_self() {
+    let scene = json!({ "requires": ["game.engine"], "nodes": [
+        { "name": "Sun", "type": "light", "on": [
+            { "when": "interact", "do": [{ "emit": { "topic": "room.sun" } }] },
+            { "when": "event", "event": "room.noon",
+              "do": [{ "emit": { "topic": "room.noon", "data": { "who": { "calc": "self.entity" } } } }] },
+            { "when": "event", "event": "room.dusk", "do": [{ "hide": {}, "on": "self" }] },
+            { "when": "event", "event": "room.dawn",
+              "do": [{ "emit": { "topic": "room.self_check", "data": { "by": "myself.name" } } }] }
+        ] }
+    ] });
+    let list = [("s.gfscene", scene)];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    let codes: Vec<&str> = l.issues.iter().map(|i| i.code).collect();
+    assert_eq!(
+        codes,
+        ["binding_needs_entity"; 3],
+        "interact, self.entity and \"on\": \"self\" aim at the node; a word that only holds self does not: {:?}",
+        l.issues
+    );
+    let msgs: Vec<&str> = l.issues.iter().map(|i| i.message.as_str()).collect();
+    for (i, m) in msgs.iter().enumerate() {
+        assert!(m.starts_with(&format!("on[{i}]")), "{m}");
+    }
+    assert_eq!(
+        l.scripts[0]["rules"].as_array().unwrap().len(),
+        4,
+        "they are still given to the scene's script, game.engine says why it refuses them"
+    );
+}
+
+#[test]
+fn the_scripts_of_the_entities_come_before_the_scenes_whatever_the_order_of_the_nodes() {
+    // The zone and the light come first in the file; the scene's script still comes after every entity's, so the
+    // rules of zones, entries and nodes without an entity run after those of the entities.
+    let scene = json!({ "requires": ["game.engine"], "nodes": [
+        { "name": "Door", "type": "trigger", "trigger": { "shape": "box", "size": [2, 3, 1] },
+          "on": [{ "when": "enter", "do": [{ "emit": { "topic": "room.door" } }] }] },
+        { "name": "Sun", "type": "light",
+          "on": [{ "when": "event", "event": "room.night", "do": [{ "emit": { "topic": "room.dark" } }] }] },
+        { "name": "Crate", "type": "shape",
+          "on": [{ "when": "event", "event": "room.go", "do": [{ "emit": { "topic": "room.crate" } }] }] },
+        { "name": "Lamp", "type": "group", "entity": { "states": { "lit": { "default": false } } },
+          "on": [{ "when": "event", "event": "room.night", "do": [{ "set_state": { "lit": true } }] }] }
+    ], "on": [{ "when": "entered", "do": [{ "emit": { "topic": "room.ready" } }] }] });
+    let list = [("s.gfscene", scene)];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    assert!(l.issues.is_empty(), "{:?}", l.issues);
+    let ids: Vec<&str> = l
+        .scripts
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["gfnode_crate", "gfnode_lamp", "gfscene_s"]);
+    let scene_rules: Vec<&Json> = l.scripts[2]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["when"])
+        .collect();
+    assert_eq!(
+        scene_rules,
+        [
+            &json!({ "event": "world.zones.entered", "match": { "zone": "door" } }),
+            &json!({ "event": "room.night" }),
+            &json!({ "scene": "entered" })
+        ],
+        "in the scene's script: the nodes' bindings in the order of the nodes, then the scene's own"
+    );
+}
+
+#[test]
+fn a_node_a_kit_places_says_that_its_game_engine_section_and_its_states_are_not_read() {
+    let api = json!({ "id": "world.scatter", "expose": [
+        { "id": "world.scatter.spot", "for": ["scene"], "at": "node", "nodeTypes": ["group", "shape"], "places": true,
+          "props": {}, "create": "world.scatter.elementCreate", "remove": "world.scatter.elementRemove" }
+    ] });
+    let mut reg = Registry::base();
+    reg.add_kit_api(&api);
+    let scene = json!({ "requires": ["game.engine", "world.scatter"], "nodes": [
+        { "name": "Rock", "type": "shape", "entity": { "states": { "moved": { "default": false } } },
+          "kits": { "world.scatter": {}, "game.engine": { "tags": ["rock"] } } },
+        { "name": "Bush", "type": "group", "kits": { "world.scatter": {} } }
+    ] });
+    let list = [("s.gfscene", scene)];
+    let t = resolve("s.gfscene", &reg, &files(&list));
+    let l = lower("s", &t, &reg);
+    let said: Vec<(&str, &str)> = l.issues.iter().map(|i| (i.code, i.node.as_str())).collect();
+    assert_eq!(
+        said,
+        [("section_ignored", "Rock"), ("states_not_kept", "Rock")],
+        "a node a kit places has no entity of game.engine: what it wrote for game.engine is said, a bare one is not: {:?}",
+        l.issues
+    );
+    assert!(l.issues[0].message.contains("world.scatter") && l.issues[0].message.contains("tags"));
+    assert!(l.content.get("instances").is_none(), "{:?}", l.content);
+    assert!(l.archetypes.is_empty(), "{:?}", l.archetypes);
+}
+
+#[test]
+fn the_bindings_of_a_model_node_left_out_for_want_of_an_asset_are_said() {
+    let scene = json!({ "requires": ["game.engine"], "nodes": [
+        { "name": "Ghost", "type": "model", "model": {},
+          "on": [{ "when": "event", "event": "room.go", "do": [{ "emit": { "topic": "room.ghost" } }] }] }
+    ] });
+    let list = [("s.gfscene", scene)];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    let codes: Vec<&str> = l.issues.iter().map(|i| i.code).collect();
+    assert_eq!(codes, ["prop_invalid", "binding_dropped"], "{:?}", l.issues);
+    assert!(l.scripts.is_empty(), "{:?}", l.scripts);
+}

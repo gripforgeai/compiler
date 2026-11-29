@@ -57,15 +57,24 @@ pub fn id_of(n: &Node) -> String {
         .unwrap_or_else(|| engine_id(&n.path))
 }
 
-/// Whether a kit section on the node places it (so game.engine must not).
-fn placed_by_kit(n: &Node, reg: &Registry) -> bool {
+/// The kit whose section on the node places it (so game.engine must not), if any.
+fn placed_by_kit(n: &Node, reg: &Registry) -> Option<String> {
     n.raw
         .get("kits")
+        .and_then(Json::as_object)?
+        .keys()
+        .find(|kit| *kit != ENGINE && reg.sections.get(*kit).is_some_and(|s| s.places()))
+        .cloned()
+}
+
+/// The keys of the node's game.engine section, for a message.
+fn section_keys(n: &Node) -> String {
+    n.raw
+        .get("kits")
+        .and_then(|k| k.get(ENGINE))
         .and_then(Json::as_object)
-        .is_some_and(|k| {
-            k.keys()
-                .any(|kit| kit != ENGINE && reg.sections.get(kit).is_some_and(|s| s.places()))
-        })
+        .map(|s| s.keys().cloned().collect::<Vec<_>>().join(", "))
+        .unwrap_or_default()
 }
 
 /// Lower the scene `scene` (its id in the project) resolved in `tree`.
@@ -102,8 +111,31 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
             lowers = "element";
         }
         let iss = |i: Issue| i.in_file(&n.file).at(&n.path, "");
-        if lowers == "none" || !n.visible || placed_by_kit(n, reg) {
+        let placer = if n.visible {
+            placed_by_kit(n, reg)
+        } else {
+            None
+        };
+        if lowers == "none" || !n.visible || placer.is_some() {
             // No entity of game.engine: its bindings go in the scene's script (a hidden node's are not read).
+            if let Some(kit) = &placer {
+                // A kit places it, so game.engine has no entity for it: what it wrote for game.engine is said.
+                if has_section {
+                    let keys = section_keys(n);
+                    out.issues.push(iss(Issue::warning(
+                        "section_ignored",
+                        format!("the kit {kit} places this node, game.engine does not: its kits.\"game.engine\" section ({keys}) is not read"),
+                        format!("remove the section, or remove kits.\"{kit}\" so game.engine places the node (it then has its entity)"),
+                    )));
+                }
+                if states.is_some() {
+                    out.issues.push(iss(Issue::warning(
+                        "states_not_kept",
+                        format!("the kit {kit} places this node, game.engine does not: it has no entity of game.engine, the states of this node are not read"),
+                        format!("put the states on a group above it, or remove kits.\"{kit}\" so game.engine places the node"),
+                    )));
+                }
+            }
             let id = id_of(n);
             for (i, b) in bindings_of(n) {
                 if !n.visible {
@@ -190,6 +222,14 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                         }
                         Err(i) => {
                             out.issues.push(iss(*i));
+                            // The node is left out: its bindings with it, said one by one.
+                            for (b, _) in bindings_of(n) {
+                                out.issues.push(iss(Issue::warning(
+                                    "binding_dropped",
+                                    format!("on[{b}] is not given to game.engine: this node is left out (a model node with no asset)"),
+                                    "give the model node its asset, or move its bindings to a node that is placed",
+                                )));
+                            }
                             continue;
                         }
                     }
@@ -197,11 +237,12 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                 if states.is_some() && ge.contains_key("archetype") {
                     out.issues.push(iss(Issue::warning("states_ignored", "this node names its archetype: the states it declares are not read, the archetype's are", "declare the states on the archetype, or remove kits.game.engine.archetype so the node's own archetype carries them")));
                 }
-                if ge.contains_key("archetype") {
+                if ge.contains_key("archetype") && n.raw.get(&n.ty).is_some_and(Json::is_object) {
                     // The look the node writes (its shape, its material) is the instance's, over its archetype's: the
                     // `model` component of game.engine, merged over the archetype's (`set`); what the author wrote in
-                    // `set.model` wins.
-                    if let Some(look) = look_of(n) {
+                    // `set.model` wins. The same keys as the asset of the archetype made from a node (`look_of`).
+                    let look = look_of(n);
+                    if !look.is_empty() {
                         give_look(&mut ge, look);
                     }
                 }
@@ -403,32 +444,32 @@ fn aims_at_itself(b: &Json) -> bool {
     })
 }
 
-/// The look a shape or model node writes itself (`shape` / `model` properties), as the `model` component of game.engine
-/// reads it: a shape node's kind (a box when its properties name none), sizes, colour and material; a model node's
-/// material (its file stays its archetype's: game.engine reads the file of an instance from its archetype). `None`
-/// when the node writes none.
-fn look_of(n: &Node) -> Option<Map<String, Json>> {
-    let props = n.raw.get(&n.ty).and_then(Json::as_object)?;
-    let keys: &[&str] = match n.ty.as_str() {
-        "shape" => &[
-            "shape", "size", "radius", "height", "tube", "color", "material",
-        ],
-        "model" => &["material"],
-        _ => return None,
+/// The look a node lowered as an instance writes itself (its `shape` / `model` properties), as game.engine reads it in
+/// the asset of an archetype and in its `model` component: a shape node's (or another instance node type's) kind (a
+/// box when its properties name none), sizes, colour and material; a model node's material (its file is not a look:
+/// `archetype_of` gives it as the asset's `slot`, and game.engine reads the file of an instance from its archetype).
+/// The one list of these keys.
+fn look_of(n: &Node) -> Map<String, Json> {
+    let props = n.raw.get(&n.ty).and_then(Json::as_object);
+    let given = |k: &str| {
+        props
+            .and_then(|p| p.get(k))
+            .filter(|v| !v.is_null())
+            .cloned()
     };
-    let mut look: Map<String, Json> = keys
-        .iter()
-        .filter_map(|k| {
-            Some((
-                (*k).to_string(),
-                props.get(*k).filter(|v| !v.is_null())?.clone(),
-            ))
-        })
-        .collect();
-    if n.ty == "shape" {
-        look.entry("shape").or_insert(json!("box"));
+    let mut look = Map::new();
+    let keys: &[&str] = if n.ty == "model" {
+        &["material"]
+    } else {
+        look.insert("shape".into(), given("shape").unwrap_or(json!("box")));
+        &["size", "radius", "height", "tube", "color", "material"]
+    };
+    for k in keys {
+        if let Some(v) = given(k) {
+            look.insert((*k).to_string(), v);
+        }
     }
-    (!look.is_empty()).then_some(look)
+    look
 }
 
 /// `look` laid under the `set.model` of a game.engine section: a key the author wrote there wins.
@@ -489,38 +530,23 @@ fn entry_of(n: &Node, id: &str, yaw: Option<f64>) -> Json {
     Json::Object(e)
 }
 
-/// An archetype made from a model or shape node that names none.
+/// An archetype made from a model or shape node that names none: its asset is the node's file (`slot`, a model node)
+/// and its look (`look_of`).
 fn archetype_of(n: &Node, id: &str) -> Result<Json, Box<Issue>> {
-    let props = n
-        .raw
-        .get(&n.ty)
-        .and_then(Json::as_object)
-        .cloned()
-        .unwrap_or_default();
     let mut asset = Map::new();
     if n.ty == "model" {
-        let Some(file) = props
-            .get("asset")
+        let Some(file) = n
+            .raw
+            .get("model")
+            .and_then(|m| m.get("asset"))
             .and_then(Json::as_str)
             .filter(|s| !s.is_empty())
         else {
             return Err(Box::new(Issue::warning("prop_invalid", "a model node has no asset: it is left out, the rest of the scene loads", "write \"model\": { \"asset\": \"models/<file>.glb\" }, the path of the file in the project").at(&n.path, "model.asset")));
         };
         asset.insert("slot".into(), json!(file));
-    } else {
-        asset.insert(
-            "shape".into(),
-            props.get("shape").cloned().unwrap_or(json!("box")),
-        );
-        for k in ["size", "radius", "height", "tube", "color"] {
-            if let Some(v) = props.get(k).filter(|v| !v.is_null()) {
-                asset.insert(k.into(), v.clone());
-            }
-        }
     }
-    if let Some(m) = props.get("material").filter(|v| !v.is_null()) {
-        asset.insert("material".into(), m.clone());
-    }
+    asset.extend(look_of(n));
     let mut a = json!({ "id": format!("gfscene_{id}"), "kind": "prop", "asset": asset });
     if n.ty == "model" {
         // A model of a scene file is drawn as authored: the origin and the units of its file (a tree, a house),
