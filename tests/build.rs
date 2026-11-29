@@ -523,3 +523,33 @@ fn a_project_with_its_schema_passes_check_and_build_untouched() {
         text
     );
 }
+
+/// A project file with comments (`// …`, `/* … */`): `--check` reads it as the development mode
+/// does (gripforge_scene_format::parse_project) and exits 0; a trailing comma is still refused, with its line.
+#[test]
+fn a_project_with_comments_passes_check() {
+    let d = tmp();
+    let body = room().to_string();
+    let text = format!(
+        "// The room of the example, explained in place.\n{{ /* see https://gripforge.ai/docs */ // the root\n{}",
+        &body[1..]
+    );
+    std::fs::write(d.join("project.gripforge"), &text).unwrap();
+    let (code, _, err) = run(&[
+        d.to_str().unwrap(),
+        "--check",
+        "--kits-path",
+        kits().to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{err}");
+    let trailing = format!("{},\n}}\n", &body[..body.len() - 1]);
+    std::fs::write(d.join("project.gripforge"), trailing).unwrap();
+    let (code, _, err) = run(&[
+        d.to_str().unwrap(),
+        "--check",
+        "--kits-path",
+        kits().to_str().unwrap(),
+    ]);
+    assert_ne!(code, 0, "a trailing comma is not accepted");
+    assert!(err.contains("line 2"), "{err}");
+}

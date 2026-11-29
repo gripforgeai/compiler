@@ -1,6 +1,7 @@
 //! A project that includes another `.gripforge` (`includes`: `file`, `as`, `variables`, `hide`, `overrides`), the
 //! variables of a node (`<id>.<name>`), the read of a variable in a property (`{ "$var" }`: `visible`, a node's
-//! variable, `data.scenes[].enabled`), and every code of the format (docs/design/banc-de-demo-gripforge.md § 5).
+//! variable, `data.scenes[].enabled`, a data hook's operands), and every code of the format
+//! (docs/design/banc-de-demo-gripforge.md § 5).
 
 use gripforge_scene_format::include::{resolve_project, resolve_project_with};
 use gripforge_scene_format::project::{pack, validate_project};
@@ -278,6 +279,56 @@ fn var_ref_not_allowed_and_var_unknown() {
     assert!(c.contains(&"var_unknown"), "{c:?}");
 }
 
+/// The operands of a data hook (`data.hooks[].set` / `add` / `mul` / `min` / `max` / `patch`) may read a variable, alone
+/// or inside an expression: game.engine reads it when the hook runs. The format leaves them as written.
+#[test]
+fn a_data_hook_operand_may_read_a_variable() {
+    let hooks = json!([
+        { "id": "guard", "hook": "core.weapon.deliver", "mul": { "amount": { "$var": "guardThrough" } } },
+        { "id": "bonus", "hook": "core.weapon.deliver",
+          "add": { "amount": { "$mul": [{ "$field": "amount" }, { "$var": "guardThrough" }] } },
+          "set": { "kind": { "$if": [{ "$gt": [{ "$var": "guardThrough" }, 0.5] }, "heavy", "light"] } },
+          "min": { "amount": { "$var": "guardThrough" } }, "max": { "amount": { "$var": "guardThrough" } },
+          "patch": { "tags": { "append": [{ "$var": "guardThrough" }] } } }
+    ]);
+    let p = json!({ "id": "m", "variables": { "guardThrough": 0.25 }, "data": { "hooks": hooks.clone() } });
+    let (r, issues) = resolve_project(&p, &files(&[]));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(
+        r["data"]["hooks"], hooks,
+        "the operands are left for game.engine"
+    );
+}
+
+/// Elsewhere in a data hook (its `if`, its `match`, its `id`) a `$var` is still not read; an operand that reads a
+/// variable declared nowhere is `var_unknown`.
+#[test]
+fn a_data_hook_reads_a_variable_only_in_its_operands_and_only_a_declared_one() {
+    let p = json!({ "id": "m", "variables": { "a": 1 }, "data": { "hooks": [
+        { "id": "h1", "hook": "x.y", "match": { "kind": { "$var": "a" } }, "mul": { "amount": 2 } },
+        { "id": "h2", "hook": "x.y", "mul": { "amount": { "$var": "nope" } } }
+    ] } });
+    let issues = resolve_project(&p, &files(&[])).1;
+    let c = codes(&issues);
+    assert_eq!(c, vec!["var_ref_not_allowed", "var_unknown"], "{issues:?}");
+}
+
+/// An included file's hook reads its own root variable, renamed `<as>.<name>` like its other reads.
+#[test]
+fn an_included_hook_reads_its_prefixed_variable() {
+    let combat = json!({ "id": "combat", "variables": { "guardThrough": 0.25 },
+        "data": { "hooks": [{ "id": "guard", "hook": "core.weapon.deliver", "mul": { "amount": { "$var": "guardThrough" } } }] } });
+    let list = vec![("combat.gripforge", combat)];
+    let p = json!({ "id": "m", "includes": [{ "file": "combat.gripforge", "as": "rules" }] });
+    let (r, issues) = resolve_project(&p, &files(&list));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(r["variables"]["rules.guardThrough"], json!(0.25));
+    assert_eq!(
+        r["data"]["hooks"][0]["mul"]["amount"],
+        json!({ "$var": "rules.guardThrough" })
+    );
+}
+
 #[test]
 fn the_validator_and_the_pack_see_the_resolved_project() {
     let list = disk();
@@ -411,5 +462,88 @@ fn the_code_of_a_project_poses_the_scenes_of_its_included_files() {
     assert!(
         paths.iter().any(|p| p.contains("salle_room")),
         "the included scene salle_room is written: {paths:?}"
+    );
+}
+
+/// Two layers that each give `audio.cues.cues`: the second list replaces the first whole. Said, with what is lost; an
+/// object merges by key, a vector of plain numbers and a list that repeats the entries lose nothing and say nothing.
+#[test]
+fn a_list_that_drops_the_entries_of_a_layer_is_said() {
+    let layer = |cues: Json, extra: Json| {
+        let mut p =
+            json!({ "id": "l", "installed": [{ "id": "audio.cues", "config": { "cues": cues } }] });
+        for (k, v) in extra.as_object().unwrap() {
+            p["installed"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({ "id": k, "config": v }));
+        }
+        p
+    };
+    let wind = json!({ "event": "wind", "sound": "w" });
+    let gate = json!({ "event": "gate", "sound": "g" });
+    let list = vec![
+        (
+            "base/a.gripforge",
+            layer(
+                json!([wind.clone()]),
+                json!({ "core.audio": { "sounds": { "w": {} } }, "core.physics": { "gravity": [0, -9, 0] } }),
+            ),
+        ),
+        (
+            "base/b.gripforge",
+            layer(
+                json!([gate.clone()]),
+                json!({ "core.audio": { "sounds": { "g": {} } }, "core.physics": { "gravity": [0, -4, 0] } }),
+            ),
+        ),
+        (
+            "base/c.gripforge",
+            layer(json!([wind.clone(), gate.clone()]), json!({})),
+        ),
+    ];
+    let game = |second: &str| json!({ "id": "g", "includes": [{ "file": "base/a.gripforge" }, { "file": second }] });
+    let (out, issues) = resolve_project(&game("base/b.gripforge"), &files(&list));
+    assert_eq!(codes(&issues), vec!["include_list_replaced"], "{issues:?}");
+    assert!(
+        issues[0].message.contains("audio.cues.config.cues") && issues[0].message.contains("wind"),
+        "names the kit, the key and what is lost: {}",
+        issues[0].message
+    );
+    let sounds = out["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["id"] == "core.audio")
+        .unwrap()["config"]["sounds"]
+        .clone();
+    assert_eq!(
+        sounds,
+        json!({ "w": {}, "g": {} }),
+        "an object still merges by name"
+    );
+    let (_, issues) = resolve_project(&game("base/c.gripforge"), &files(&list));
+    assert!(
+        codes(&issues).is_empty(),
+        "nothing lost, nothing said: {issues:?}"
+    );
+}
+
+/// A layer that only carries sub-scenes (a library of tiles): the project that includes it instances them by its prefix.
+#[test]
+fn a_library_of_sub_scenes_is_carried() {
+    let list = vec![(
+        "base/tiles.gripforge",
+        json!({ "id": "tiles", "data": { "scene_files": { "scenes/gate.gfscene": { "requires": ["game.engine"], "nodes": [{ "name": "Gate", "type": "group" }] } } } }),
+    )];
+    let game = json!({ "id": "g", "requires": ["game.engine"], "includes": [{ "file": "base/tiles.gripforge", "as": "tiles" }], "data": { "scenes": [
+        { "id": "track", "requires": ["game.engine"], "nodes": [{ "name": "A", "type": "scene", "scene": "tiles/scenes/gate.gfscene" }, { "name": "B", "type": "scene", "scene": "tiles/scenes/gate.gfscene" }] }] } });
+    let (out, issues) = resolve_project(&game, &files(&list));
+    assert!(codes(&issues).is_empty(), "{issues:?}");
+    assert!(
+        out["data"]["scene_files"]
+            .get("tiles/scenes/gate.gfscene")
+            .is_some(),
+        "carried: {out}"
     );
 }

@@ -1,7 +1,8 @@
 //! A project resolved before anything else reads it (docs/design/banc-de-demo-gripforge.md § 5): the `.gripforge`
 //! files it includes (`includes`: `file`, `as`, `variables`, `hide`, `overrides`) merged under the master, the
 //! variables of its nodes made game variables (`<id>.<name>`), and every `{ "$var": "<path>" }` read where the format
-//! allows it (`visible`, a variable's start value, `data.scenes[].enabled`).
+//! allows it (`visible`, a variable's start value, `data.scenes[].enabled`; the operands of a data hook are left as
+//! written, game.engine reads their variables when the hook runs).
 //!
 //! One function for everyone ([`resolve_project`]): the validator and the pack ([`crate::project`]), dev.builder (the
 //! project it is given is already resolved) and gripforge-build. Resolving a resolved project changes nothing, byte
@@ -35,7 +36,7 @@ pub fn resolve_project_with(project: &Json, files: Files, max_depth: usize) -> (
     let from_instances = instances::instances(&mut p, &mut issues);
     hoist_node_variables(&mut p, &mut issues);
     instances::add_variables(&mut p, from_instances);
-    check_var_places(&p, "", None, &mut issues);
+    check_var_places(&p, "", None, &p, &mut issues);
     resolve_relays(&mut p, &mut issues);
     enabled_scenes(&mut p, &mut issues);
     bind_visible(&mut p, &mut issues);
@@ -66,14 +67,22 @@ fn dir_of(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..=i])
 }
 
-/// `dir` + `file`, with `.` and `..` folded (leading `..` kept: the reader resolves them from the project's folder).
+/// `dir` + `file`, with `.` and `..` folded (leading `..` kept: the reader resolves them from the project's folder). A
+/// `file` that starts with a root alias (`#tests/…`, crate::path::ROOT_ALIASES) starts from the root, whatever `dir`;
+/// a `..` never folds the alias away (it stays, and [`crate::path::root_alias_error`] refuses the path).
 fn join(dir: &str, file: &str) -> String {
-    let whole = format!("{dir}{file}");
+    let whole = if file.starts_with('#') {
+        file.to_string()
+    } else {
+        format!("{dir}{file}")
+    };
     let mut out: Vec<&str> = Vec::new();
     for seg in whole.split('/') {
         match seg {
             "" | "." => {}
-            ".." if out.last().is_some_and(|s| *s != "..") => {
+            ".." if out.last().is_some_and(|s| *s != "..")
+                && !(out.len() == 1 && out[0].starts_with('#')) =>
+            {
                 out.pop();
             }
             s => out.push(s),
@@ -117,6 +126,18 @@ fn expand(
             continue;
         };
         let target = join(dir_of(path), file);
+        if let Some(why) = crate::path::root_alias_error(&target) {
+            issues.push(
+                Issue::error(
+                    "include_missing",
+                    format!("the included file {target} {why}"),
+                    "write the path relative to the file that includes it, or from the root with a root alias (#kits/, #tools/, #core/, #tests/)",
+                )
+                .in_file(path)
+                .at("", "includes"),
+            );
+            continue;
+        }
         if stack.contains(&target) || depth + 1 > max {
             issues.push(
                 Issue::error(
@@ -133,7 +154,7 @@ fn expand(
                 Issue::error(
                     "include_missing",
                     format!("the included file {target} is not found"),
-                    "write the path of the .gripforge relative to the file that includes it",
+                    "write the path of the .gripforge relative to the file that includes it, or from the root with a root alias (#kits/, #tools/, #core/, #tests/)",
                 )
                 .in_file(&target),
             );
@@ -194,12 +215,20 @@ fn prefixed(mut sub: Json, prefix: &str, dir: &str, files: Files) -> Json {
             rename_scene_refs(n, prefix, &mut todo);
         }
     }
+    // Every sub-scene the file carries, its own scenes using it or not: a library of sub-scenes is for who includes it.
+    todo.extend(carried.keys().cloned());
     while let Some(f) = todo.pop() {
         let key = format!("{prefix}/{f}");
         if out.contains_key(&key) {
             continue;
         }
-        let Some(mut d) = carried.get(&f).cloned().or_else(|| files(&join(dir, &f))) else {
+        let Some(mut d) = carried.get(&f).cloned().or_else(|| {
+            let p = join(dir, &f);
+            crate::path::root_alias_error(&p)
+                .is_none()
+                .then(|| files(&p))
+                .flatten()
+        }) else {
             continue;
         };
         if let Some(n) = d.get_mut("nodes") {
@@ -441,6 +470,8 @@ fn merge_project(acc: &mut Json, doc: &Json, master: bool, file: &str, issues: &
                     {
                         Some(Json::Object(x)) => {
                             if let Some(p) = kit.as_object() {
+                                let id = kit.get("id").and_then(Json::as_str).unwrap_or("");
+                                warn_lost(x, p, id, file, issues);
                                 merge(x, p);
                             }
                         }
@@ -467,6 +498,58 @@ fn merge_project(acc: &mut Json, doc: &Json, master: bool, file: &str, issues: &
             }
             _ if MASTER_KEYS.contains(&k.as_str()) => {}
             _ if acc.get(k) != Some(v) => issues.push(conflict(file, format!("the key {k}"))),
+            _ => {}
+        }
+    }
+}
+
+/// The entries a list of a kit's config loses: `merge` replaces a list whole (an object merges key by key), so a layer
+/// that gives the list again silently drops the entries of the one before. Said with the entries lost; a list of plain
+/// values (a vector) is not a list of entries.
+fn warn_lost(
+    old: &Map<String, Json>,
+    new: &Map<String, Json>,
+    at: &str,
+    file: &str,
+    issues: &mut Vec<Issue>,
+) {
+    for (k, v) in new {
+        match (old.get(k), v) {
+            (Some(Json::Object(a)), Json::Object(b)) => {
+                warn_lost(a, b, &format!("{at}.{k}"), file, issues)
+            }
+            (Some(Json::Array(a)), Json::Array(b)) => {
+                let lost: Vec<&Json> = a
+                    .iter()
+                    .filter(|e| e.is_object() && !b.contains(e))
+                    .collect();
+                if lost.is_empty() {
+                    continue;
+                }
+                let named: Vec<String> = lost
+                    .iter()
+                    .filter_map(|e| {
+                        ["id", "name", "tag", "entity", "event"]
+                            .iter()
+                            .find_map(|n| e.get(n)?.as_str())
+                    })
+                    .take(5)
+                    .map(str::to_string)
+                    .collect();
+                issues.push(
+                    Issue::warning(
+                        "include_list_replaced",
+                        format!(
+                            "{at}.{k} replaces the list given before it: {} of its {} entries are lost{}",
+                            lost.len(),
+                            a.len(),
+                            if named.is_empty() { String::new() } else { format!(" ({})", named.join(", ")) }
+                        ),
+                        "repeat the entries to keep, or give only the new ones where the kit takes an object by name",
+                    )
+                    .in_file(file),
+                );
+            }
             _ => {}
         }
     }
@@ -612,29 +695,48 @@ fn hoist_node_variables(p: &mut Json, issues: &mut Vec<Issue>) {
     }
 }
 
-/// A `$var` outside its places (`visible`, a variable's value, a scene's `enabled`): `var_ref_not_allowed`.
-fn check_var_places(v: &Json, at: &str, parent: Option<&str>, issues: &mut Vec<Issue>) {
+/// A `$var` outside its places (`visible`, a variable's value, a scene's `enabled`, a data hook's operands):
+/// `var_ref_not_allowed`. A data hook's operand is not resolved here: game.engine reads the variable when the hook runs;
+/// the format checks only that it is declared (`var_unknown`).
+fn check_var_places(v: &Json, at: &str, parent: Option<&str>, p: &Json, issues: &mut Vec<Issue>) {
     match v {
         Json::Object(o) => {
-            if o.contains_key("$var") {
-                let allowed = matches!(parent, Some("visible") | Some("enabled"))
+            if let Some(r) = o.get("$var") {
+                let operand = in_hook_operand(at);
+                let allowed = operand
+                    || matches!(parent, Some("visible") | Some("enabled"))
                     || (at.starts_with("/variables/") && at.matches('/').count() == 2);
                 if !allowed {
-                    issues.push(Issue::error("var_ref_not_allowed", format!("{{ \"$var\" }} is read at {at}, where the format does not read it"), "read a variable only in visible, in a variable's start value or in data.scenes[].enabled").at("", at));
+                    issues.push(Issue::error("var_ref_not_allowed", format!("{{ \"$var\" }} is read at {at}, where the format does not read it"), "read a variable only in visible, in a variable's start value, in data.scenes[].enabled or in a data hook's operands (set, add, mul, min, max, patch)").at("", at));
+                } else if let (true, Some(r)) = (operand, r.as_str()) {
+                    if start_value(p, r).is_none() {
+                        issues.push(unknown(r).at("", at));
+                    }
                 }
                 return;
             }
             for (k, x) in o {
-                check_var_places(x, &format!("{at}/{k}"), Some(k), issues);
+                check_var_places(x, &format!("{at}/{k}"), Some(k), p, issues);
             }
         }
         Json::Array(a) => {
             for (i, x) in a.iter().enumerate() {
-                check_var_places(x, &format!("{at}/{i}"), None, issues);
+                check_var_places(x, &format!("{at}/{i}"), None, p, issues);
             }
         }
         _ => {}
     }
+}
+
+/// Whether a place is in an operand of a data hook (`/data/hooks/<i>/set|add|mul|min|max|patch/…`), at any depth of
+/// an expression: what game.engine evaluates when the hook runs (`data_tap_answer`), the variables read at that moment.
+fn in_hook_operand(at: &str) -> bool {
+    let mut parts = at.split('/').skip(1);
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some("data"), Some("hooks"), Some(i), Some("set" | "add" | "mul" | "min" | "max" | "patch"))
+            if i.parse::<usize>().is_ok()
+    )
 }
 
 pub(crate) fn var_ref(v: &Json) -> Option<&str> {
