@@ -951,3 +951,45 @@ fn the_bindings_of_a_model_node_left_out_for_want_of_an_asset_are_said() {
     assert_eq!(codes, ["prop_invalid", "binding_dropped"], "{:?}", l.issues);
     assert!(l.scripts.is_empty(), "{:?}", l.scripts);
 }
+
+#[test]
+fn a_derived_formula_of_a_node_that_gets_no_instance_of_its_own_is_an_error() {
+    let calc = json!({ "states": { "hurt": { "derived": { "calc": "self.hp < 2" } } } });
+    let scene = json!({ "nodes": [
+        { "name": "Ghost", "type": "shape", "visible": false, "entity": calc },
+        { "name": "Dummy", "type": "shape", "entity": calc, "kits": { "game.engine": { "archetype": "dummy" } } },
+        { "name": "Area", "type": "trigger", "entity": calc },
+        { "name": "Kept", "type": "shape", "entity": calc }
+    ] });
+    let list = [("s.gfscene", scene)];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    let said: Vec<(&str, &str, bool)> = l
+        .issues
+        .iter()
+        .map(|i| (i.code, i.node.as_str(), i.is_error()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("derived_calc_dropped", "Ghost", true),
+            ("states_ignored", "Dummy", false),
+            ("derived_calc_dropped", "Dummy", true),
+            ("states_not_kept", "Area", false),
+            ("derived_calc_dropped", "Area", true)
+        ],
+        "{:?}",
+        l.issues
+    );
+    let e = l.issues.iter().find(|i| i.node == "Ghost").unwrap();
+    assert_eq!(e.field, "entity.states.hurt");
+    assert!(e.message.contains("hurt") && !e.fix.is_empty(), "{e:?}");
+    assert_eq!(
+        l.archetypes
+            .iter()
+            .find(|a| a["id"] == "gfscene_kept")
+            .map(|a| a["states"]["hurt"].clone()),
+        Some(json!({ "derived": { "calc": "self.hp < 2" } })),
+        "a node with its own instance carries its formula"
+    );
+}

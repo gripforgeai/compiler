@@ -127,6 +127,81 @@ fn what_is_wrong_is_said_with_its_fix() {
         .all(|i| i.level == crate::Level::Warning && !i.fix.is_empty()));
 }
 
+/// A mannequin whose derived states are computed on its own entity: `self.hp` its stored state, `self.entity` its
+/// entity (docs/regles-calculees.md).
+fn mannequin() -> Json {
+    json!({ "nodes": [
+        { "name": "Mannequin", "type": "shape", "shape": { "shape": "capsule", "radius": 0.3, "height": 1.6 },
+          "entity": { "states": {
+            "hp": { "default": 3 },
+            "hurt": { "derived": { "calc": "self.hp < 2" } },
+            "embodied": { "derived": { "calc": "self.entity != null" } } } },
+          "reflect": [{ "when": { "hurt": true }, "set": { "": { "material": { "emissive": "#ff3020" } } } }] }
+    ] })
+}
+
+#[test]
+fn a_node_declares_a_derived_state_computed_on_its_own_entity() {
+    let t = tree_of(&mannequin());
+    assert!(codes(&t).is_empty(), "{:?}", t.issues);
+    let n = &t.nodes[0];
+    assert_eq!(calc_states(n), ["hurt", "embodied"]);
+    let Engine { decls, vars, left } = to_engine(declared(n).unwrap());
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(
+        decls["hurt"],
+        json!({ "derived": { "calc": "self.hp < 2" } })
+    );
+    assert!(
+        vars.is_empty(),
+        "what a formula reads is game.engine's to list (game.engine.state.derived): {vars:?}"
+    );
+    let d = defaults(&decls);
+    assert_eq!(d, json!({ "hp": 3 }).as_object().unwrap().clone());
+
+    let l = lower("a", &t, &Registry::base());
+    assert!(l.issues.is_empty(), "{:?}", l.issues);
+    let inst = l.content["instances"].as_array().unwrap();
+    assert_eq!(
+        inst[0]["archetype"], "gfscene_mannequin",
+        "the node's own instance, where self is its entity"
+    );
+    let arch = l
+        .archetypes
+        .iter()
+        .find(|a| a["id"] == "gfscene_mannequin")
+        .expect("the node's archetype");
+    assert_eq!(
+        arch["states"],
+        mannequin()["nodes"][0]["entity"]["states"],
+        "the formulas go to game.engine as written: it compiles them on the instance"
+    );
+}
+
+#[test]
+fn a_derived_formula_that_cannot_be_given_is_an_error() {
+    let mut doc = mannequin();
+    let st = &mut doc["nodes"][0]["entity"]["states"];
+    st["hurt"] = json!({ "derived": { "calc": "  " } });
+    st["embodied"] = json!({ "derived": { "calc": "self.entity != null" }, "default": true });
+    let t = tree_of(&doc);
+    let said: Vec<(&str, &str)> = t
+        .issues
+        .iter()
+        .map(|i| (i.code, i.field.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("derived_calc_invalid", "entity.states.hurt"),
+            ("derived_calc_invalid", "entity.states.embodied")
+        ],
+        "{:?}",
+        t.issues
+    );
+    assert!(t.issues.iter().all(|i| i.is_error() && !i.fix.is_empty()));
+}
+
 #[test]
 fn the_old_writing_is_not_read() {
     let doc = json!({ "nodes": [
