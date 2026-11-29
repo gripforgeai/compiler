@@ -47,6 +47,9 @@ pub struct BuildOptions {
     pub compress_textures: bool,
     /// The route (default [`crate::textures::DEFAULT_URL`]).
     pub compress_textures_url: Option<String>,
+    /// The targets the kits installed are checked for (`kit_required`, `--target`); empty: the targets a build makes
+    /// ([`crate::core::DEFAULT_TARGETS`]).
+    pub targets: Vec<String>,
 }
 
 /// What a build answers.
@@ -108,10 +111,15 @@ pub fn build(o: &BuildOptions) -> BuildResult {
 
     let t0 = Instant::now();
     let op = if o.check { "check" } else { "code" };
+    let targets: Vec<&str> = if o.targets.is_empty() {
+        crate::core::DEFAULT_TARGETS.to_vec()
+    } else {
+        o.targets.iter().map(String::as_str).collect()
+    };
     let mut answer = crate::core::run(
-        &json!({ "op": op, "project": project, "files": files, "kits": kits, "lenient": o.lenient }),
+        &json!({ "op": op, "project": project, "files": files, "kits": kits, "lenient": o.lenient, "targets": targets }),
     );
-    steps.push(json!({ "name": if o.check { "check" } else { "check+generate" }, "ms": t0.elapsed().as_millis() as u64, "errors": answer["errors"].as_u64().unwrap_or(0) }));
+    steps.push(json!({ "name": if o.check { "check" } else { "check+generate" }, "ms": t0.elapsed().as_millis() as u64, "errors": answer["errors"].as_u64().unwrap_or(0), "targets": targets }));
     let issues: Vec<Json> = answer["issues"].as_array().cloned().unwrap_or_default();
     let mut r = failed(issues, steps, Some(&file));
     if answer["ok"] != true {

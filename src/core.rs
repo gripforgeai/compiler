@@ -3,11 +3,13 @@
 //!
 //! One entry, [`run`], JSON in and JSON out (the reading of the disk is in [`crate::project`]):
 //!
-//! - `{ "op": "check", project, files, kits, lenient? }`: the project checked by the common core (core/scene-format
+//! - `{ "op": "check", project, files, kits, lenient?, targets? }`: the project checked by the common core (core/scene-format
 //!   `validate_project`, the same validator as dev.builder and the MCP), then **strictly**: a build accepts no
 //!   guess, so every warning of the tolerant validator is an error here (`promoted: true`), but for the few that only
 //!   say a node is read and not played ([`LENIENT`]); every installed or required kit must have its kit.api.json in
-//!   the catalog (`kit_unknown`: no accessor can be generated without it). Each issue says the file, the scene, the
+//!   the catalog (`kit_unknown`: no accessor can be generated without it); every installed kit has what it needs for
+//!   each target (`targets`, default [`DEFAULT_TARGETS`]), judged by core/scene-format `kits::check_required`, the
+//!   same function as the readers that start the game (`kit_required`). Each issue says the file, the scene, the
 //!   element (node path), the property (field), what is wrong and what is expected.
 //! - `{ "op": "resolve", project, files, kits }`: the project resolved and the tolerant validator's issues, nothing
 //!   promoted ([`resolve`]): what the development mode of the kits repository makes of the same project.
@@ -40,6 +42,10 @@ pub const LENIENT: &[&str] = &[
     // An old `requires` is read without error (decision of Damien 29/11): a warning, never promoted.
     REQUIRES_UNUSED,
 ];
+/// The targets a build is checked for when none is given (`--target`, `targets` of a request): the ones a build makes,
+/// the game's module in its two forms (crate::crate_gen `module_json`: the native player, target `bevy`, and the page,
+/// target `bevy-web`), the names the kits write in the `targets` of their dependencies.
+pub const DEFAULT_TARGETS: &[&str] = &["bevy-web", "bevy"];
 /// The version of this core's package (Cargo.toml): the version of the game's module, the tag of the SDK.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The version this compiler says (`--version`, op `version`, the `build` block of a built game) and compares to a kit's
@@ -71,6 +77,18 @@ fn kits_of(req: &Json) -> Vec<Json> {
         .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default()
+}
+
+/// The targets of a request (`targets: ["bevy-web", …]`), else [`DEFAULT_TARGETS`].
+fn targets_of(req: &Json) -> Vec<String> {
+    match req.get("targets").and_then(Json::as_array) {
+        Some(t) if !t.is_empty() => t
+            .iter()
+            .filter_map(Json::as_str)
+            .map(String::from)
+            .collect(),
+        _ => DEFAULT_TARGETS.iter().map(|t| t.to_string()).collect(),
+    }
 }
 
 fn registry(kits: &[Json]) -> Registry {
@@ -201,10 +219,20 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
         .iter()
         .filter_map(|a| Some((a.get("id")?.as_str()?.to_string(), a.clone())))
         .collect();
-    for i in kit_needs::check_compiler(&ids, &Json::Object(apis), COMPILER_VERSION) {
+    let apis = Json::Object(apis);
+    for i in kit_needs::check_compiler(&ids, &apis, COMPILER_VERSION) {
         let mut o = i.to_json();
         o["field"] = json!("installed");
         out.push(o);
+    }
+    // What each installed kit needs, for each target of the build: the same function as the readers that start the
+    // game (the gateways, the page's wasm, dev.builder), so the build refuses what they would refuse, earlier.
+    for target in targets_of(req) {
+        for i in kit_needs::check_required(&ids, &apis, &target) {
+            let mut o = i.to_json();
+            o["field"] = json!("installed");
+            out.push(o);
+        }
     }
     (out, scenes)
 }
