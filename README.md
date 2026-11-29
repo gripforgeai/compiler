@@ -67,7 +67,7 @@ gripforge-build path/to/demo --kits-path path/to/module-kits/kits   # a demo of 
 | `--compress-textures` | sends the GLB without a compressed copy to the public texture route (see below); off by default |
 | `--no-compress-textures` | no texture compression (the default; cancels an earlier `--compress-textures`) |
 | `--compress-textures-url <url>` | the route (default `https://gripforge.ai/api/v1/public/textures/compress`) |
-| `--version`, `--help` | the version, the usage |
+| `--version`, `--help` | the version (`dev` for a build that is not a release, `X.Y.Z` for the release of the tag `vX.Y.Z`), the usage |
 
 Exit code: `0` generated (or checked), `1` the project has errors (nothing is generated), `2` wrong command line.
 
@@ -126,7 +126,8 @@ downloaded into the project by the GripForge CLI (`gripforge game-attach <projec
 4. a `kits/` folder above the project (a workspace holding several games).
 
 The folder of a kit can have any name: the compiler reads the id and the version in its `kit.api.json`. It never
-downloads anything. A kit the project installs or requires that is not there is an error that says which one and how to
+downloads anything. A kit the project installs (`installed`: the one list of the kits of a game; an old `requires` is read with the
+warning `requires_unused`, remove it) that is not there is an error that says which one and how to
 install it:
 
 ```text
@@ -241,7 +242,7 @@ kept as written, never read, never an error.
 | `source_missing`, `source_outside`, `source_duplicate`, `source_not_rust`, `sources_invalid`, `source_name_invalid`, `source_unreadable`, `source_mod_undeclared` | a file of `sources` that cannot be a module of game.main ([the table](docs/sources.md#errors)) |
 | `sources_module_missing`, `sources_module_ambiguous` | no source declares the module of the game (`pub struct X;` + `impl KitModule for X`), or several |
 | `source_undeclared` (warning) | a `.rs` beside the project that `sources` does not list: not compiled |
-| the codes of the project format | `section_field_unknown`, `prop_invalid`, `prop_out_of_range`, `scene_unknown`, `scene_file_missing`, `scene_cycle`, `scene_empty`, `kit_required_missing`, `kit_version_mismatch`, `name_duplicate`, `node_type_unknown`… |
+| the codes of the project format | `section_field_unknown`, `prop_invalid`, `prop_out_of_range`, `scene_unknown`, `scene_file_missing`, `scene_cycle`, `scene_empty`, `section_not_installed`, `requires_unused`, `kit_required`, `kit_compiler`, `name_duplicate`, `node_type_unknown`… |
 
 ## Develop
 
@@ -265,7 +266,10 @@ cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all --check
 
 ## Releases
 
-A tag `vX.Y.Z` (the version of `Cargo.toml`, on `main`) releases that version. The workflow builds `gripforge-build` on
+A tag `vX.Y.Z` (the version of `Cargo.toml`, on `main`) releases that version: the binary says it (`--version`), given at
+build time by `GRIPFORGE_RELEASE_VERSION`; any other build says `dev`. A published kit may ask for a minimum compiler
+(`compiler` of its `kit.api.json`, `">=0.2.0"`): a kit in development (no `compiler`, or `"*"`) takes any compiler,
+`dev` included; a published kit refuses `dev` and an older release (`kit_compiler`). The workflow builds `gripforge-build` on
 a runner of each OS (Linux x64 and arm64, Windows x64, macOS x64 and arm64), runs each binary on its own runner
 (`--version`, then `--check` on the example room), and creates the GitHub release with the `GITHUB_TOKEN` alone: no
 secret, no registry. An existing release stops the job: a version is never rewritten.

@@ -115,19 +115,6 @@ const CASES: &[Case] = &[
         "",
     ),
     (
-        "a kit required by a scene and not installed",
-        |p| {
-            scene(p, "menu")["requires"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!("core.physics"))
-        },
-        "kit_required_missing",
-        Some("menu"),
-        None,
-        "",
-    ),
-    (
         "a kit not in the project",
         |p| {
             p["installed"]
@@ -139,17 +126,6 @@ const CASES: &[Case] = &[
         None,
         None,
         "installed",
-    ),
-    (
-        "a kit in an incompatible version",
-        |p| {
-            scene(p, "menu")["requires"] =
-                json!(["game.engine", { "id": "core.light", "version": ">=9.0.0" }, "core.camera"])
-        },
-        "kit_version_mismatch",
-        Some("menu"),
-        None,
-        "",
     ),
     (
         "an empty scene",
@@ -314,11 +290,8 @@ fn a_scene_file_with_its_schema_checks_clean() {
     if let Some(k) = level.get("kits") {
         file["kits"] = k.clone();
     }
-    if let Some(r) = level.get("requires") {
-        file["requires"] = r.clone();
-    }
     let s = scene(&mut p, "level");
-    for k in ["nodes", "kits", "requires"] {
+    for k in ["nodes", "kits"] {
         s.as_object_mut().unwrap().remove(k);
     }
     s["file"] = json!("scenes/level.gfscene");
@@ -326,4 +299,47 @@ fn a_scene_file_with_its_schema_checks_clean() {
         &json!({ "op": "check", "project": p, "files": { "scenes/level.gfscene": file }, "kits": kits() }),
     );
     assert_eq!(a["ok"], true, "{a}");
+}
+
+/// An old project that still writes `requires` checks clean (strict too): one warning, never promoted, that says to
+/// remove it (decision of Damien 29/11: the author writes `installed` only).
+#[test]
+fn an_old_requires_checks_clean_with_one_warning_never_promoted() {
+    let mut p = room();
+    p["requires"] = json!(["game.engine", "core.physics"]);
+    scene(&mut p, "menu")["requires"] = json!(["core.physics"]);
+    let a = check(p);
+    assert_eq!(a["ok"], true, "{a}");
+    let unused: Vec<&Json> = a["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["code"] == "requires_unused")
+        .collect();
+    assert_eq!(unused.len(), 2, "{a}");
+    assert!(
+        unused
+            .iter()
+            .all(|i| i["level"] == "warning" && i.get("promoted").is_none()),
+        "{a}"
+    );
+}
+
+/// A kit published with a minimum compiler (`compiler` in its kit.api.json) refuses a `dev` compiler (D2, Damien 29/11);
+/// a kit in development (no `compiler`) takes it: the room's kits.
+#[test]
+fn a_published_kit_with_a_minimum_compiler_refuses_a_dev_compiler() {
+    let mut kits = kits();
+    let light = kits.iter_mut().find(|k| k["id"] == "core.light").unwrap();
+    light["compiler"] = json!(">=0.2.0");
+    let a = run(&json!({ "op": "check", "project": room(), "files": {}, "kits": kits }));
+    assert_eq!(a["ok"], false, "{a}");
+    let i = a["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["code"] == "kit_compiler")
+        .expect("kit_compiler");
+    assert_eq!(i["level"], "error");
+    assert!(i["message"].as_str().unwrap().contains("core.light"), "{i}");
 }

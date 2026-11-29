@@ -16,13 +16,12 @@ fn an_include_from_the_root_is_read_from_the_root_of_the_repository() {
         r##"{ "imports": { "#tests/*": "./tests/*" } }"##,
     )
     .unwrap();
-    let salle = json!({ "id": "salle", "requires": ["game.engine"], "data": { "scenes": [
+    let salle = json!({ "id": "salle", "data": { "scenes": [
         { "id": "salle_room", "role": "level", "file": "scenes/room.json" } ] } });
-    let room =
-        json!({ "requires": ["game.engine"], "nodes": [{ "name": "Mur", "type": "shape" }] });
+    let room = json!({ "nodes": [{ "name": "Mur", "type": "shape" }] });
     std::fs::write(base.join("tests/salles/banc.gripforge"), salle.to_string()).unwrap();
     std::fs::write(base.join("tests/salles/scenes/room.json"), room.to_string()).unwrap();
-    let project = json!({ "id": "demo", "requires": ["game.engine"],
+    let project = json!({ "id": "demo",
         "includes": [{ "file": "#tests/salles/banc.gripforge", "as": "banc" }] });
     let files = project_files(&project, &demo).unwrap();
     assert_eq!(files.get("#tests/salles/banc.gripforge"), Some(&salle));

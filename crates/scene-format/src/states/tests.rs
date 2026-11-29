@@ -7,7 +7,7 @@ use crate::tree::resolve_doc;
 use serde_json::json;
 
 fn door() -> Json {
-    json!({ "requires": ["game.engine"], "nodes": [
+    json!({ "nodes": [
         { "name": "Door", "id": "hall_door", "position": [4, 0, -2], "rotation": [0, 180, 0],
           "entity": {
             "states": {
@@ -129,7 +129,7 @@ fn what_is_wrong_is_said_with_its_fix() {
 
 #[test]
 fn the_old_writing_is_not_read() {
-    let doc = json!({ "requires": ["game.engine"], "nodes": [
+    let doc = json!({ "nodes": [
         { "name": "Door", "states": { "door": { "values": ["closed", "open"] } },
           "variants": [{ "when": { "door": "open" }, "set": { "": { "visible": false } } }],
           "bind": { "rotation.z": "state.door" } } ] });

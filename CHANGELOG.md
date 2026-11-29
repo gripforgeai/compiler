@@ -2,6 +2,20 @@
 
 ## [Unreleased] (0.1.2)
 
+- **The author of a project writes `installed` only** (decision of Damien 29/11, D1, module-kits lot 11): a project, its
+  scenes, the projects it includes and the templates no longer write `requires`. What a kit needs stays in ITS
+  `kit.api.json` (`requires`, `dependencies`), checked by `kit_required` (`crates/scene-format/src/kits.rs`), the one
+  check. An old `requires` is read without error, with the warning `requires_unused` (one per file, never promoted by
+  the strict build) and dropped by the resolution; it refuses no scene and installs nothing. Gone with it:
+  `kit_required_missing`, `kit_version_mismatch`, `requires_invalid` and `section_not_required`; a section of a kit the
+  project does not install warns `section_not_installed` (promoted by the strict build). **Breaking** for the readers of
+  the crate: `Tree::requires`, `requires::{Require, read, check}` are removed.
+- **`gripforge-build --version` says `dev`** unless built from a tag `vX.Y.Z` (D2): `release.yml` gives the version in
+  `GRIPFORGE_RELEASE_VERSION` (also the op `version` and `build.compiler` of a built game). A kit may declare the minimum
+  compiler it was published for (`compiler` of its `kit.api.json`, `">=0.2.0"`): absent or `"*"` (a kit in
+  development) takes any compiler, `dev` included; written, it refuses `dev` and an older release (`kit_compiler`,
+  `kits::check_compiler`, run by `--check` and the build).
+
 - **A node that game.engine must know becomes its entity, with its look and its own script; what cannot be given to
   game.engine is said** (decision of Damien, 29/11, after module-kits lot 9: three rules of game.engine were left out in
   silence that night; `crates/scene-format/src/lower.rs`, which dev.builder and game.engine call too):

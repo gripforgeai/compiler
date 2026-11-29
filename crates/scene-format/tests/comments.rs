@@ -16,8 +16,6 @@ use std::collections::BTreeMap;
 
 const LEVEL: &str = r#"// The hall of the demo: one light, one crate.
 {
-  /* What the scene needs. */
-  "requires": ["game.engine"],
   "x-site": "https://gripforge.ai/docs", // an URL keeps its two slashes
   "nodes": [
     // The light of the hall.

@@ -13,7 +13,6 @@ use gripforge_scene_format::ops::{apply_command, apply_patches};
 use serde_json::{json, Value as Json};
 
 const LEVEL: &str = r#"{
-  "requires": ["game.engine"],
   "x-note": "kept as written",
   "nodes": [
     { "name": "Sun", "type": "light", "light": { "kind": "directional", "intensity": 3 } },

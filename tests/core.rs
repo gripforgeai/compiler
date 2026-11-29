@@ -110,16 +110,14 @@ fn unknown_ops_and_the_version() {
 }
 
 #[test]
-fn a_kit_outside_the_catalog_installed_or_required() {
+fn a_kit_outside_the_catalog_installed() {
     let mut p = room();
     p["installed"]
         .as_array_mut()
         .unwrap()
         .push(json!({ "id": "world.nowhere" }));
-    p["requires"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("world.elsewhere"));
+    // An old requires installs nothing and names no kit to find (installed only, Damien 29/11).
+    p["requires"] = json!(["world.elsewhere"]);
     let a = run(&req("check", p));
     let unknown: Vec<&Json> = a["issues"]
         .as_array()
@@ -127,8 +125,8 @@ fn a_kit_outside_the_catalog_installed_or_required() {
         .iter()
         .filter(|i| i["code"] == "kit_unknown")
         .collect();
-    assert_eq!(unknown.len(), 2, "{a}");
-    assert_eq!(unknown[1]["field"], "requires");
+    assert_eq!(unknown.len(), 1, "{a}");
+    assert_eq!(unknown[0]["field"], "installed");
 }
 
 #[test]
@@ -165,10 +163,6 @@ fn the_build_rules_in_nodes_and_with_named_elements() {
         .unwrap()
         .push(json!({ "id": "test.bounded", "version": "1.0.0" }));
     let level = &mut p["data"]["scenes"][1];
-    level["requires"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("test.bounded"));
     level["nodes"][0]["kits"] =
         json!({ "test.bounded": { "element": "zone", "size": 11, "depth": 9 } });
     level["nodes"][0]["on"] = json!([{ "when": "event", "event": "x", "do": [{ "load_scene": { "scene": "credits" } }] }]);

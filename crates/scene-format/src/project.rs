@@ -1,4 +1,4 @@
-//! The project file (`<name>.gripforge`): its validation (its own `requires`, its scenes, every scene checked down to
+//! The project file (`<name>.gripforge`): its validation (its installed kits' config, its scenes, every scene checked down to
 //! its sub-scenes) and its packing into the `game.json` envelope of the development mode (the kits' lock beside the
 //! project), the sub-scenes carried in `data.scene_files` for game.engine to lower (crate::expand).
 
@@ -6,12 +6,12 @@ use crate::expand::{installed_of, SCENE_FILES};
 use crate::issue::{has_errors, Issue};
 use crate::lower::lower;
 use crate::registry::Registry;
-use crate::requires;
 use crate::tree::{check_bindings, resolve, Files};
 use serde_json::{json, Map, Value as Json};
 use std::cell::RefCell;
 
-/// The keys of a project file (the `project` block of a game.json, plus `requires` and `run`); `$schema` is for the
+/// The keys of a project file (the `project` block of a game.json, plus `run`; an old `requires` is dropped by the
+/// resolution with its warning, crate::include); `$schema` is for the
 /// editors only (the path of gripforge.full.schema.json, docs/ecrire-un-projet.md), kept and never read; `sources`
 /// lists the Rust files of the game's code (crate::sources), compiled into game.main, not packed into the game.
 const PROJECT_KEYS: &[&str] = &[
@@ -19,7 +19,6 @@ const PROJECT_KEYS: &[&str] = &[
     "sources",
     "id",
     "name",
-    "requires",
     "installed",
     "bindings",
     "variables",
@@ -44,7 +43,7 @@ const FLOW_KEYS: &[&str] = &[
     "file",
 ];
 
-/// Check a whole project: the file itself, its required kits, each scene file and what game.engine will get of it.
+/// Check a whole project: the file itself, its installed kits, each scene file and what game.engine will get of it.
 /// The project is resolved first (crate::include: its includes, its nodes' variables, its `$var`).
 pub fn validate_project(project: &Json, files: Files, reg: &Registry) -> Vec<Issue> {
     let (resolved, mut out) = crate::include::resolve_project(project, files);
@@ -59,7 +58,7 @@ fn validate_resolved(project: &Json, files: Files, reg: &Registry) -> Vec<Issue>
     let files: Files = &all;
     let mut out = Vec::new();
     let Some(o) = project.as_object() else {
-        return vec![Issue::warning("file_invalid", "the project file is not a JSON object", "write the project as { \"id\": ..., \"requires\": [...], \"installed\": [...], \"data\": { \"scenes\": [...] } }")];
+        return vec![Issue::warning("file_invalid", "the project file is not a JSON object", "write the project as { \"id\": ..., \"installed\": [...], \"data\": { \"scenes\": [...] } }")];
     };
     for k in o.keys().filter(|k| !PROJECT_KEYS.contains(&k.as_str())) {
         out.push(
@@ -87,8 +86,6 @@ fn validate_resolved(project: &Json, files: Files, reg: &Registry) -> Vec<Issue>
     out.extend(crate::sources::check(project));
     out.extend(crate::verbs::check_scripts(project));
     let installed = installed_of(project);
-    let reqs = requires::read(o.get("requires"), &mut out);
-    out.extend(requires::check(&reqs, &installed));
     // The project level of each kit, as the kit describes it (its configSchema).
     for k in o
         .get("installed")
@@ -107,7 +104,7 @@ fn validate_resolved(project: &Json, files: Files, reg: &Registry) -> Vec<Issue>
         .cloned()
         .unwrap_or_default();
     if scenes.is_empty() {
-        out.push(Issue::warning("scenes_missing", "the project has no scene", "list the scenes in data.scenes: [{ \"id\": \"level\", \"role\": \"level\", \"requires\": [\"game.engine\"], \"nodes\": [] }]").at("", "data.scenes"));
+        out.push(Issue::warning("scenes_missing", "the project has no scene", "list the scenes in data.scenes: [{ \"id\": \"level\", \"role\": \"level\", \"nodes\": [] }]").at("", "data.scenes"));
     }
     let start = project
         .pointer("/installed")
@@ -234,7 +231,7 @@ fn physics_not_run(
     )
 }
 
-/// Check one scene file: its nodes, sub-scenes, sections, bindings and required kits (`installed`: the project's
+/// Check one scene file: its nodes, sub-scenes, sections, bindings and the kits of its sections (`installed`: the project's
 /// kits, `None` to skip the check of installed kits).
 pub fn validate_scene(
     id: &str,
@@ -255,29 +252,25 @@ fn check_tree(
     installed: Option<&[(String, Option<String>)]>,
 ) -> Vec<Issue> {
     let mut out = tree.issues.clone();
+    // A section of a kit the project does not install is not read: said, never refused (installed is the one list).
     if let Some(inst) = installed {
-        out.extend(
-            requires::check(&tree.requires, inst)
-                .into_iter()
-                .map(|i| i.in_file(file)),
-        );
-    }
-    let required = |kit: &str| tree.requires.iter().any(|r| r.id == kit);
-    for (kit, _) in &tree.kits {
-        if !required(kit) {
-            out.push(not_required(kit, file, "", &format!("kits.{kit}")));
+        let present = |kit: &str| inst.iter().any(|(id, _)| id == kit);
+        for (kit, _) in &tree.kits {
+            if !present(kit) {
+                out.push(not_installed(kit, file, "", &format!("kits.{kit}")));
+            }
         }
-    }
-    for n in &tree.nodes {
-        for (kit, _) in n
-            .raw
-            .get("kits")
-            .and_then(Json::as_object)
-            .into_iter()
-            .flatten()
-        {
-            if !required(kit) {
-                out.push(not_required(kit, &n.file, &n.path, &format!("kits.{kit}")));
+        for n in &tree.nodes {
+            for (kit, _) in n
+                .raw
+                .get("kits")
+                .and_then(Json::as_object)
+                .into_iter()
+                .flatten()
+            {
+                if !present(kit) {
+                    out.push(not_installed(kit, &n.file, &n.path, &format!("kits.{kit}")));
+                }
             }
         }
     }
@@ -299,8 +292,14 @@ fn check_tree(
     out
 }
 
-fn not_required(kit: &str, file: &str, node: &str, field: &str) -> Issue {
-    Issue::warning("section_not_required", format!("the section {kit} is used but {kit} is not in the requires of the file"), format!("add \"{kit}\" to the requires of {file}, so the build and the tools know the scene needs it")).in_file(file).at(node, field)
+fn not_installed(kit: &str, file: &str, node: &str, field: &str) -> Issue {
+    Issue::warning(
+        "section_not_installed",
+        format!("the section {kit} is used but the project does not install {kit}: it is not read"),
+        format!("add {{ \"id\": \"{kit}\" }} to installed of the project, or remove the section"),
+    )
+    .in_file(file)
+    .at(node, field)
 }
 
 /// Pack a project into the `game.json` envelope of the development mode (what dev.builder and game.engine are given

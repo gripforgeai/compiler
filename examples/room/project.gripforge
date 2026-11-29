@@ -1,12 +1,6 @@
 {
   "id": "dev_builder_room",
   "name": "Dev builder room",
-  "requires": [
-    "game.engine",
-    "dev.builder",
-    "core.light",
-    "core.camera"
-  ],
   "installed": [
     {
       "id": "game.engine",
@@ -42,11 +36,6 @@
         "kind": "3d",
         "role": "menu",
         "next": "level",
-        "requires": [
-          "game.engine",
-          "core.light",
-          "core.camera"
-        ],
         "nodes": [
           {
             "name": "Eye",
@@ -110,11 +99,6 @@
       {
         "id": "level",
         "role": "level",
-        "requires": [
-          "game.engine",
-          "core.light",
-          "core.camera"
-        ],
         "nodes": [
           {
             "name": "Spawn",
@@ -447,10 +431,6 @@
     ],
     "scene_files": {
       "scenes/shelf.gfscene": {
-        "requires": [
-          "game.engine",
-          "core.light"
-        ],
         "nodes": [
           {
             "name": "Board",

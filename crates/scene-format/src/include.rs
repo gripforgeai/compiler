@@ -446,20 +446,15 @@ fn conflict(file: &str, what: String) -> Issue {
     Issue::error("include_conflict", format!("{what} is given twice"), "rename one of them, or write \"replace\": true on the master's document to replace the included one").in_file(file)
 }
 
-/// Merge a project into what is gathered: requires and kits united (the master's kit config over), variables, data
+/// Merge a project into what is gathered: installed kits united (the master's kit config over), variables, data
 /// documents by id and carried files united (twice = `include_conflict`, unless the master writes `replace: true`).
 fn merge_project(acc: &mut Json, doc: &Json, master: bool, file: &str, issues: &mut Vec<Issue>) {
     let Some(o) = doc.as_object() else { return };
     for (k, v) in o {
         match k.as_str() {
-            "requires" => {
-                let l = acc.as_object_mut().unwrap().entry(k).or_insert(json!([]));
-                for r in v.as_array().into_iter().flatten() {
-                    if let Some(a) = l.as_array_mut().filter(|a| !a.contains(r)) {
-                        a.push(r.clone());
-                    }
-                }
-            }
+            // No longer read (decision of Damien 29/11: installed only): said in the file that writes it, dropped. An
+            // included project was resolved first (its own warning), so it no longer carries one here.
+            "requires" => issues.push(crate::requires::unused(file)),
             "installed" => {
                 let l = acc.as_object_mut().unwrap().entry(k).or_insert(json!([]));
                 let Some(a) = l.as_array_mut() else { continue };

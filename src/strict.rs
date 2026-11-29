@@ -4,9 +4,7 @@
 //! - `prop_out_of_range`: a property of a kit's section outside the `min` / `max` its declaration gives;
 //! - `scene_empty`: a scene with nothing in it (no node, no section, no file, no content of game.engine);
 //! - `scene_id_duplicate`: two scenes of the project with the same id;
-//! - `scene_unknown`: a reference to a scene the project does not have (`next` of a scene, `load_scene` of a binding);
-//! - the versions of the kits installed without one, taken from the catalog, so that a `requires` with a version
-//!   range is checked (`kit_version_mismatch` of the core) as the lock of the built game will hold them.
+//! - `scene_unknown`: a reference to a scene the project does not have (`next` of a scene, `load_scene` of a binding).
 
 use gripforge_scene_format::build::{inline_label, resolve_scene};
 use gripforge_scene_format::Registry;
@@ -14,30 +12,6 @@ use serde_json::{json, Map, Value as Json};
 
 /// The keys of a scene of the project that hold game.engine's own content (a scene may be only that).
 const CONTENT_KEYS: &[&str] = &["instances", "entries", "zones", "rules", "hud", "ui"];
-
-/// The project with the version of every installed kit that names none, from the catalog.
-pub fn with_versions(project: &Json, kits: &[Json]) -> Json {
-    let mut p = project.clone();
-    for k in p
-        .get_mut("installed")
-        .and_then(Json::as_array_mut)
-        .into_iter()
-        .flatten()
-    {
-        if k.get("version").is_some() {
-            continue;
-        }
-        let id = k.get("id").and_then(Json::as_str).unwrap_or("");
-        if let Some(v) = kits
-            .iter()
-            .find(|a| a.get("id").and_then(Json::as_str) == Some(id))
-            .and_then(|a| a.get("version"))
-        {
-            k["version"] = v.clone();
-        }
-    }
-    p
-}
 
 /// The issues of the build's own rules, as JSON (errors).
 pub fn check(

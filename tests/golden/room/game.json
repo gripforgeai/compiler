@@ -6,11 +6,6 @@
  "project": {
   "id": "dev_builder_room",
   "name": "Dev builder room",
-  "requires": [
-   "game.engine",
-   "core.light",
-   "core.camera"
-  ],
   "installed": [
    {
     "id": "game.engine",
@@ -461,7 +456,7 @@
  "physics": "none",
  "build": {
   "schema": "gripforge.build/1",
-  "compiler": "0.1.1",
+  "compiler": "dev",
   "gameModule": "game.main",
   "scenes": [
    "menu",

@@ -15,6 +15,11 @@
 //!   default without it, e.g. world.zones of the locomotions) and is not `optional` and, with `targets`, when the target
 //!   is one of them. `anyOf` is met by one of its kits present. A recommendation is never needed and never added.
 //!
+//! - `compiler` (decision of Damien 29/11, D2): the minimum version of the compiler a kit was published for
+//!   (`">=0.2.0"`, written by the tag). Absent or `"*"`: a kit in development, which takes any compiler, `dev` included
+//!   (a compiler built without a tag vX.Y.Z says `dev`). Written: a published kit, which needs a tagged compiler of at
+//!   least that version ([`check_compiler`], [`KIT_COMPILER`]).
+//!
 //! The ranges are not read here: in development every range is `"*"` (module-kits `docs/decisions/versions-dev.md`);
 //! the published ranges are checked by the resolver of the CLI. A kit whose `kit.api.json` is not given (the module of
 //! the game's code, a test module) declares nothing.
@@ -24,6 +29,12 @@ use serde_json::Value as Json;
 
 /// The stable code of a kit needed and not listed in the project.
 pub const KIT_REQUIRED: &str = "kit_required";
+
+/// The stable code of a kit whose minimum compiler (`compiler` of its kit.api.json) this compiler does not meet.
+pub const KIT_COMPILER: &str = "kit_compiler";
+
+/// The compiler of a build that is not a tagged version.
+pub const DEV_COMPILER: &str = "dev";
 
 /// What the host itself provides to every kit: never a kit to list.
 pub const HOST_CAPABILITIES: &[&str] = &["runtime.core"];
@@ -96,6 +107,50 @@ pub fn check_required(installed: &[&str], apis: &Json, target: &str) -> Vec<Issu
                 KIT_REQUIRED,
                 format!("kit_required: {kit} a besoin de {lack} (cible {target}) — ajoute-le dans \"installed\" du project.gripforge"),
                 format!("ajoute {lack} dans \"installed\" du project.gripforge (docs/dependances.md)"),
+            ));
+        }
+    }
+    out
+}
+
+/// The kits of `installed` whose minimum compiler (`compiler` of their kit.api.json) `compiler` does not meet (`dev`, or
+/// the tagged version `X.Y.Z`): one [`KIT_COMPILER`] error each. A kit without `compiler`, or with `"*"`, is in
+/// development and takes any compiler; a published kit (a minimum) needs a tagged compiler inside its range, never
+/// `dev`. A minimum that cannot be read is an error too, never taken for "any".
+pub fn check_compiler(installed: &[&str], apis: &Json, compiler: &str) -> Vec<Issue> {
+    let mut out = Vec::new();
+    for kit in installed {
+        let Some(range) = apis
+            .get(*kit)
+            .and_then(|a| a.get("compiler"))
+            .and_then(Json::as_str)
+            .map(str::trim)
+        else {
+            continue;
+        };
+        if range.is_empty() || range == "*" {
+            continue;
+        }
+        let fix = format!("build the game with a compiler gripforge-build of a version {range} (a release vX.Y.Z), or use {kit} in development");
+        if !crate::requires::is_range(range) {
+            out.push(Issue::error(
+                KIT_COMPILER,
+                format!("kit_compiler: the minimum compiler \"{range}\" of {kit} cannot be read"),
+                format!("write compiler in the kit.api.json of {kit} as a range like \">=0.2.0\", or \"*\" in development"),
+            ));
+        } else if compiler == DEV_COMPILER {
+            out.push(Issue::error(
+                KIT_COMPILER,
+                format!("kit_compiler: {kit} is published for a compiler {range}, and this compiler is dev (built without a tag)"),
+                fix,
+            ));
+        } else if !crate::requires::satisfies(compiler, range) {
+            out.push(Issue::error(
+                KIT_COMPILER,
+                format!(
+                    "kit_compiler: {kit} needs a compiler {range}, and this compiler is {compiler}"
+                ),
+                fix,
             ));
         }
     }
@@ -282,5 +337,46 @@ mod tests {
             installed_ids(&json!({ "installed": [{ "id": "a" }, { "x": 1 }, { "id": "b" }] })),
             vec!["a", "b"]
         );
+    }
+    /// D2 (Damien 29/11): a kit in development (no `compiler`, or `"*"`) takes any compiler, `dev` included.
+    #[test]
+    fn a_kit_in_development_takes_any_compiler_dev_included() {
+        let apis = json!({ "a.b": { "id": "a.b" }, "c.d": { "id": "c.d", "compiler": "*" } });
+        assert!(check_compiler(&["a.b", "c.d"], &apis, "dev").is_empty());
+        assert!(check_compiler(&["a.b", "c.d"], &apis, "0.2.0").is_empty());
+    }
+
+    /// A published kit (a minimum written by the tag) needs a tagged compiler of at least that version: `dev` is refused,
+    /// an older tag is refused, the same or a newer one is taken.
+    #[test]
+    fn a_published_kit_needs_a_tagged_compiler_of_at_least_its_minimum() {
+        let apis = json!({ "a.b": { "id": "a.b", "compiler": ">=0.2.0" } });
+        let dev = check_compiler(&["a.b"], &apis, "dev");
+        assert_eq!(dev.len(), 1);
+        assert!(dev[0].is_error());
+        assert_eq!(dev[0].code, KIT_COMPILER);
+        assert!(
+            dev[0].message.contains("a.b")
+                && dev[0].message.contains(">=0.2.0")
+                && dev[0].message.contains("dev"),
+            "{}",
+            dev[0].message
+        );
+        let old = check_compiler(&["a.b"], &apis, "0.1.9");
+        assert_eq!(old.len(), 1);
+        assert!(old[0].message.contains("0.1.9"), "{}", old[0].message);
+        assert!(check_compiler(&["a.b"], &apis, "0.2.0").is_empty());
+        assert!(check_compiler(&["a.b"], &apis, "1.0.0").is_empty());
+        // A kit not installed asks nothing.
+        assert!(check_compiler(&[], &apis, "dev").is_empty());
+    }
+
+    /// A minimum that cannot be read is said, never taken for "any".
+    #[test]
+    fn an_unreadable_minimum_is_an_error() {
+        let apis = json!({ "a.b": { "id": "a.b", "compiler": "soon" } });
+        let i = check_compiler(&["a.b"], &apis, "0.2.0");
+        assert_eq!(i.len(), 1);
+        assert_eq!(i[0].code, KIT_COMPILER);
     }
 }
