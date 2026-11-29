@@ -56,6 +56,20 @@
     module-kits, 154 nodes write such a file, 82 of them `Joueur`.
   A scene without such nodes lowers as before, but for the order of its scripts.
 
+- **A game declares its own variables in `vars`** (decision of Damien, 29/11, option A, module-kits lot 11): a list at
+  the top of the project, in the form of `vars[]` of a `kit.api.json` (`path`, `type`, `derived`, `label`...). A derived
+  variable (`derived: true`, computed again at each tick) is left out of a save, a sync and a replay by the host, as a
+  kit's is. `schema` stays the version of the format (`"gripforge.gameproject/1"`): the host read `schema.vars`, which a
+  project could not write (`crates/scene-format/src/include.rs`, `project.rs`):
+  - `vars` is kept by the resolution and the pack (no more `field_unknown`); the `vars` of the included files are united
+    with the master's by `path` (the same entry twice is one, two entries for one path an `include_conflict`), and the
+    declaration of a variable of an included file is renamed with it (`<as>.<name>`);
+  - new warnings: `vars_invalid` (not a list of entries with a `path`: the entries without one are not read),
+    `schema_vars_moved` (the old place, `schema` an object with `vars`: said, never lost in silence; nothing reads it).
+
+  **What changes for a game already written**: a game that wrote `"schema": { "vars": [...] }` moves the list to
+  `"vars": [...]` and leaves `schema` out. module-kits raises its pin (the host reads `project.vars`).
+
 - **A project file accepts comments** (decision of Damien, 28/11, lot 9: a template, a game written by an AI or a person
   explains its data in place): `//` to the end of the line and `/* … */`, never a trailing comma (JSONC without its
   tolerances). One reader, `gripforge_scene_format::parse_project` (`jsontext.rs`: the comments blanked in place, so an
