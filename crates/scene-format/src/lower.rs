@@ -1,7 +1,11 @@
 //! Lower a resolved scene into what game.engine already reads in an inline `data.scenes` document: its instances
-//! (model and shape nodes, with an archetype made from the node when none is named), entries, the zones of world.zones (`data.zones`), its scene-level
-//! keys (`world`, `data`, `layers`, `audio`, `ui`, `native`) and one script holding the scene's bindings. game.engine
-//! then compiles it exactly as an inline scene: the same rules, hooks, saves and mods (docs/dev-builder.md).
+//! (model and shape nodes, with an archetype made from the node when none is named; any other node that declares
+//! states or carries a `kits."game.engine"` section, as a light entity), entries, the zones of world.zones
+//! (`data.zones`), its scene-level keys (`world`, `data`, `layers`, `audio`, `ui`, `native`), one script per entity that
+//! has bindings (`gfnode_<id>`, `on: <id>`: `self` is that entity) and one script for the scene's own bindings and those
+//! of its nodes without an entity (`gfscene_<scene>`, `on: scene:<scene>`). game.engine then compiles it exactly as an
+//! inline scene: the same rules, hooks, saves and mods (docs/dev-builder.md). What cannot be given to game.engine is
+//! said (an issue), never left out in silence.
 
 use crate::issue::Issue;
 use crate::path::{engine_id, is_engine_id, resolve};
@@ -19,9 +23,10 @@ pub const SCENE_KEYS: &[&str] = &["world", "data", "layers", "audio", "ui", "nat
 pub struct Lowered {
     /// The content keys of the scene document (`entries`, `instances`, `data` and the scene-level keys).
     pub content: Map<String, Json>,
-    /// Archetypes made from model and shape nodes that name none (`gfscene_<id>`).
+    /// Archetypes made from the nodes that name none (`gfscene_<id>`).
     pub archetypes: Vec<Json>,
-    /// The script of the scene's bindings (`gfscene_<scene>`), when it has any.
+    /// The script of each entity's own bindings (`gfnode_<id>`, `on: <id>`), in the order of the nodes, then the
+    /// script of the scene's bindings and of its nodes without an entity (`gfscene_<scene>`), when there are any.
     pub scripts: Vec<Json>,
     /// What was found while lowering.
     pub issues: Vec<Issue>,
@@ -66,7 +71,7 @@ fn placed_by_kit(n: &Node, reg: &Registry) -> bool {
 /// Lower the scene `scene` (its id in the project) resolved in `tree`.
 pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
     let mut out = Lowered::default();
-    let (mut instances, mut entries, mut zones, mut rules) =
+    let (mut instances, mut entries, mut zones, mut scene_rules) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut ids: Vec<(String, String, String)> = Vec::new();
     // The game.engine id of each node lowered as an instance or an element, by path: what a child follows.
@@ -84,16 +89,46 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
             .get(&n.ty)
             .map_or("none", |t| t.lowers.as_str());
         let states = crate::states::declared(n).map(|d| crate::states::to_engine(d).decls);
-        if lowers == "none" && states.is_some() {
-            // An element with states and no instance of its own (a group, a light...): a light entity that only holds
-            // its states (docs/entites-et-rendu.md, rule 2); its render stays the node's.
+        let has_section = n
+            .raw
+            .get("kits")
+            .and_then(|k| k.get(ENGINE))
+            .and_then(Json::as_object)
+            .is_some_and(|s| !s.is_empty());
+        if lowers == "none" && (states.is_some() || has_section) {
+            // A node with no instance of its own (a group, a light...) that declares states or carries a game.engine
+            // section (an archetype, tags, an id...): a light entity that holds them (docs/entites-et-rendu.md, rule
+            // 2); its render stays the node's.
             lowers = "element";
         }
+        let iss = |i: Issue| i.in_file(&n.file).at(&n.path, "");
         if lowers == "none" || !n.visible || placed_by_kit(n, reg) {
+            // No entity of game.engine: its bindings go in the scene's script (a hidden node's are not read).
+            let id = id_of(n);
+            for (i, b) in bindings_of(n) {
+                if !n.visible {
+                    out.issues.push(iss(Issue::warning(
+                        "binding_dropped",
+                        format!("on[{i}] is not given to game.engine: this node is hidden (visible: false, or a parent of it), nothing of it is placed"),
+                        "show the node, or move its bindings to a node that is shown",
+                    )));
+                    continue;
+                }
+                if aims_at_itself(b) {
+                    out.issues.push(iss(Issue::warning(
+                        "binding_needs_entity",
+                        format!("on[{i}] aims at the node itself (self, interact, set_state or state without on), but this node has no entity of game.engine: game.engine refuses the rule"),
+                        "declare entity.states on the node or give it a kits.\"game.engine\" section (it then has its entity), or name the instance with on",
+                    )));
+                }
+                match rule_of(b, n, &id, tree) {
+                    Some(r) => scene_rules.push(r),
+                    None => out.issues.push(iss(binding_invalid(i))),
+                }
+            }
             continue;
         }
         let mut id = id_of(n);
-        let iss = |i: Issue| i.in_file(&n.file).at(&n.path, "");
         if lowers != "zone" && !is_engine_id(&id) {
             let by_path = engine_id(&n.path);
             out.issues.push(iss(Issue::warning(
@@ -162,6 +197,14 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                 if states.is_some() && ge.contains_key("archetype") {
                     out.issues.push(iss(Issue::warning("states_ignored", "this node names its archetype: the states it declares are not read, the archetype's are", "declare the states on the archetype, or remove kits.game.engine.archetype so the node's own archetype carries them")));
                 }
+                if ge.contains_key("archetype") {
+                    // The look the node writes (its shape, its material) is the instance's, over its archetype's: the
+                    // `model` component of game.engine, merged over the archetype's (`set`); what the author wrote in
+                    // `set.model` wins.
+                    if let Some(look) = look_of(n) {
+                        give_look(&mut ge, look);
+                    }
+                }
                 for (k, v) in ge {
                     if k != "at" && k != "yaw" {
                         inst.insert(k, v);
@@ -196,19 +239,29 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                 instances.push(Json::Object(inst));
             }
             "element" => {
-                let arch = format!("gfscene_{id}");
-                let states = states.clone().unwrap_or_default();
-                out.archetypes
-                    .push(json!({ "id": arch, "kind": "prop", "states": states }));
                 let mut inst = Map::new();
                 inst.insert("id".into(), json!(id));
-                inst.insert("archetype".into(), json!(arch));
-                inst.insert("at".into(), at(n));
-                // Its place on the ground, when the node says it (`kits.game.engine.place`: `none` keeps the place the file
-                // gives a raised group, a vase on its pedestal); game.engine's default otherwise.
-                if let Some(p) = ge.get("place") {
-                    inst.insert("place".into(), p.clone());
+                // The archetype it names (its look, states and rules are the archetype's), else one made from the node
+                // that holds its states, without a model.
+                if ge.contains_key("archetype") {
+                    if states.is_some() {
+                        out.issues.push(iss(Issue::warning("states_ignored", "this node names its archetype: the states it declares are not read, the archetype's are", "declare the states on the archetype, or remove kits.game.engine.archetype so the node's own archetype carries them")));
+                    }
+                } else {
+                    let arch = format!("gfscene_{id}");
+                    let states = states.clone().unwrap_or_default();
+                    out.archetypes
+                        .push(json!({ "id": arch, "kind": "prop", "states": states }));
+                    inst.insert("archetype".into(), json!(arch));
                 }
+                // The rest of its section as an instance reads it (`place`: `none` keeps the place the file gives a
+                // raised group, a vase on its pedestal; `tags`, `set`...); game.engine's defaults otherwise.
+                for (k, v) in ge {
+                    if k != "at" && k != "yaw" {
+                        inst.insert(k, v);
+                    }
+                }
+                inst.insert("at".into(), at(n));
                 if let Some(y) = yaw.filter(|y| *y != 0.0) {
                     inst.insert("yaw".into(), json!(y));
                 }
@@ -218,6 +271,13 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                 }
                 holders.insert(n.path.as_str(), id.clone());
                 instances.push(Json::Object(inst));
+            }
+            "entry" if !ge.is_empty() => {
+                out.issues.push(iss(Issue::warning("section_ignored", format!("an entry of game.engine is a place and a heading: its kits.\"game.engine\" section ({}) is not read", ge.keys().cloned().collect::<Vec<_>>().join(", ")), "remove the section, or make the node a model, a shape or a group (an entity)")));
+                if states.is_some() {
+                    out.issues.push(iss(Issue::warning("states_not_kept", "an entry or a zone of game.engine holds no states: the states of this node are not read", "put the states on a group above it, or on a model or shape node")));
+                }
+                entries.push(entry_of(n, &id, yaw));
             }
             "entry" | "zone" if states.is_some() => {
                 out.issues.push(iss(Issue::warning("states_not_kept", "an entry or a zone of game.engine holds no states: the states of this node are not read", "put the states on a group above it, or on a model or shape node")));
@@ -231,22 +291,19 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
             "zone" => zones.push(zone_of(n, &id, ge)),
             _ => {}
         }
-        for (i, b) in n
-            .raw
-            .get("on")
-            .and_then(Json::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
+        // An entity's bindings make its own script (`on: <id>`): `self` is its entity there. A zone's and an entry's
+        // stay in the scene's script (they are no instance).
+        let mut own = Vec::new();
+        for (i, b) in bindings_of(n) {
             match rule_of(b, n, &id, tree) {
-                Some(r) => rules.push(r),
-                None => out.issues.push(iss(Issue::warning(
-                    "binding_invalid",
-                    format!("on[{i}] cannot be given to game.engine"),
-                    "check its when and do (docs/ecrire-un-projet.md, the bindings)",
-                ))),
+                Some(r) if kind == "instance" => own.push(r),
+                Some(r) => scene_rules.push(r),
+                None => out.issues.push(iss(binding_invalid(i))),
             }
+        }
+        if !own.is_empty() {
+            out.scripts
+                .push(json!({ "id": format!("gfnode_{id}"), "on": id, "rules": own }));
         }
     }
     for (i, b) in tree.on.iter().enumerate() {
@@ -269,7 +326,7 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                 continue;
             }
         };
-        rules.push(rule(cond, b, None, tree));
+        scene_rules.push(rule(cond, b, None, tree));
     }
     for (k, v) in [("entries", entries), ("instances", instances)] {
         if !v.is_empty() {
@@ -286,10 +343,106 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
             }
         }
     }
-    if !rules.is_empty() {
-        out.scripts.push(json!({ "id": format!("gfscene_{scene}"), "on": format!("scene:{scene}"), "rules": rules }));
+    if !scene_rules.is_empty() {
+        out.scripts.push(json!({ "id": format!("gfscene_{scene}"), "on": format!("scene:{scene}"), "rules": scene_rules }));
     }
     out
+}
+
+/// The bindings of a node (`on`), with their index.
+fn bindings_of(n: &Node) -> impl Iterator<Item = (usize, &Json)> {
+    n.raw
+        .get("on")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+}
+
+fn binding_invalid(i: usize) -> Issue {
+    Issue::warning(
+        "binding_invalid",
+        format!("on[{i}] cannot be given to game.engine"),
+        "check its when and do (docs/ecrire-un-projet.md, the bindings)",
+    )
+}
+
+/// Whether a binding aims at its node's own entity: `when: interact`, a verb or a condition `set_state` / `state`
+/// that names no instance (`on`), or `self` written anywhere in it (`self.entity` in a formula, `"on": "self"`).
+fn aims_at_itself(b: &Json) -> bool {
+    fn names_self(v: &Json) -> bool {
+        match v {
+            Json::String(s) => {
+                s == "self"
+                    || s.match_indices("self").any(|(at, _)| {
+                        let before = s[..at].chars().next_back();
+                        let after = s[at + 4..].chars().next();
+                        !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                            && after == Some('.')
+                    })
+            }
+            Json::Array(a) => a.iter().any(names_self),
+            Json::Object(o) => o.values().any(names_self),
+            _ => false,
+        }
+    }
+    if b.get("when").and_then(Json::as_str) == Some("interact") {
+        return true;
+    }
+    ["do", "if", "else"].iter().any(|k| {
+        b.get(*k)
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .any(|v| {
+                v.as_object().is_some_and(|o| {
+                    (o.contains_key("set_state") || o.contains_key("state"))
+                        && !o.contains_key("on")
+                }) || names_self(v)
+            })
+    })
+}
+
+/// The look a shape or model node writes itself (`shape` / `model` properties), as the `model` component of game.engine
+/// reads it: a shape node's kind (a box when its properties name none), sizes, colour and material; a model node's
+/// material (its file stays its archetype's: game.engine reads the file of an instance from its archetype). `None`
+/// when the node writes none.
+fn look_of(n: &Node) -> Option<Map<String, Json>> {
+    let props = n.raw.get(&n.ty).and_then(Json::as_object)?;
+    let keys: &[&str] = match n.ty.as_str() {
+        "shape" => &[
+            "shape", "size", "radius", "height", "tube", "color", "material",
+        ],
+        "model" => &["material"],
+        _ => return None,
+    };
+    let mut look: Map<String, Json> = keys
+        .iter()
+        .filter_map(|k| {
+            Some((
+                (*k).to_string(),
+                props.get(*k).filter(|v| !v.is_null())?.clone(),
+            ))
+        })
+        .collect();
+    if n.ty == "shape" {
+        look.entry("shape").or_insert(json!("box"));
+    }
+    (!look.is_empty()).then_some(look)
+}
+
+/// `look` laid under the `set.model` of a game.engine section: a key the author wrote there wins.
+fn give_look(ge: &mut Map<String, Json>, look: Map<String, Json>) {
+    let set = ge.entry("set").or_insert_with(|| json!({}));
+    let Some(set) = set.as_object_mut() else {
+        return;
+    };
+    let model = set.entry("model").or_insert_with(|| json!({}));
+    if let Some(model) = model.as_object_mut() {
+        for (k, v) in look {
+            model.entry(k).or_insert(v);
+        }
+    }
 }
 
 /// Whether a visible child of `n` gives it its collision: its node type declares `parentCollision` and none of the

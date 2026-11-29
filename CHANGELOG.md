@@ -2,6 +2,28 @@
 
 ## [Unreleased] (0.1.2)
 
+- **A node that game.engine must know becomes its entity, with its look and its own script; what cannot be given to
+  game.engine is said** (decision of Damien, 29/11, after module-kits lot 9: three rules of game.engine were left out in
+  silence that night; `crates/scene-format/src/lower.rs`, which dev.builder and game.engine call too):
+  - a node with no instance of its own (a group, a light...) that carries a `kits."game.engine"` section (an archetype,
+    tags, an id, a place) is an entity, as one that declares `entity.states` already was: an instance of the archetype
+    it names, else of `gfscene_<id>` (its states, no model); the rest of its section is read as an instance's (`place`,
+    `tags`, `set`...), where only `place` was;
+  - a shape node that names its archetype gives the instance the look it writes (its `shape` properties: kind, a box
+    when it names none, sizes, colour, material; a model node its `material`): game.engine's `model` component in
+    `set.model`, over the archetype's; a key the author wrote in `set.model` wins; a node that writes no look keeps its
+    archetype's. A model node's file stays its archetype's (game.engine reads an instance's file from its archetype);
+  - the bindings (`on`) of an entity make its own script, `gfnode_<id>` with `on: <id>`, where `self` is its entity (they
+    were in the scene's script, `on: scene:<id>`, where game.engine refuses `self`); the bindings of a zone, of an
+    entry, of a node without an entity and the scene's own stay in `gfscene_<scene>`, which comes after the entities'
+    scripts;
+  - new warnings, never a silence: `binding_dropped` (a hidden node's bindings, before left out with the node),
+    `binding_needs_entity` (a binding of a node without an entity that aims at it: `self`, `interact`, `set_state` or
+    `state` without `on`; it is still given, game.engine says why it refuses it), `section_ignored` (the
+    `kits."game.engine"` section of an entry). The bindings of a node without an entity (a group, a light, a node a kit
+    places) are given to the scene's script, where they were left out.
+  A scene without such nodes lowers as before, but for the order of its scripts.
+
 - **A project file accepts comments** (decision of Damien, 28/11, lot 9: a template, a game written by an AI or a person
   explains its data in place): `//` to the end of the line and `/* … */`, never a trailing comma (JSONC without its
   tolerances). One reader, `gripforge_scene_format::parse_project` (`jsontext.rs`: the comments blanked in place, so an
