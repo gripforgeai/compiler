@@ -3,12 +3,13 @@
 //! it in process.
 //!
 //!   gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--sdk <dir>] [--sdk-rev <rev>]
-//!                   [--check | --resolve] [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]
+//!                   [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]
 
 use crate::build::{build, BuildOptions};
+use serde_json::Value as Json;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--sdk <dir>] [--sdk-rev <rev>] [--check | --resolve] [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]";
+pub const USAGE: &str = "usage: gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--sdk <dir>] [--sdk-rev <rev>] [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]";
 
 /// What a command line asks.
 #[derive(Debug, Default, PartialEq)]
@@ -25,6 +26,9 @@ pub struct Args {
     pub json: bool,
     pub compress_textures: bool,
     pub compress_textures_url: Option<String>,
+    /// `--target <target>`, repeatable: the targets the kits installed are checked for (`kit_required`); none: the
+    /// targets a build makes (`bevy-web`, `bevy`: crate::core::DEFAULT_TARGETS).
+    pub targets: Vec<String>,
     pub help: bool,
     pub version: bool,
 }
@@ -41,6 +45,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
             "--sdk" => a.sdk = Some(value(x)?),
             "--sdk-rev" => a.sdk_rev = Some(value(x)?),
             "--check" => a.check = true,
+            "--target" => a.targets.push(value(x)?),
             "--resolve" => a.resolve = true,
             "--dev" => a.dev = true,
             "--lenient" => a.lenient = true,
@@ -100,6 +105,7 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
         dev: a.dev,
         compress_textures: a.compress_textures,
         compress_textures_url: a.compress_textures_url,
+        targets: a.targets,
     });
     let name = r.project_name.clone().unwrap_or_else(|| "project".into());
     if a.json {
@@ -127,8 +133,20 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
                 .iter()
                 .map(|s| format!("{} {} ms", s["name"].as_str().unwrap_or(""), s["ms"]))
                 .collect();
+            // The targets the kits were checked for (kit_required), said: the default ones when none was given.
+            let targets = r
+                .steps
+                .iter()
+                .find_map(|s| s["targets"].as_array())
+                .map(|t| {
+                    t.iter()
+                        .filter_map(Json::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
             err(&format!(
-                "{name}: {what} ({warnings} warning(s)) — {}",
+                "{name}: {what} ({warnings} warning(s)), kits checked for {targets} — {}",
                 steps.join(", ")
             ));
         } else {
