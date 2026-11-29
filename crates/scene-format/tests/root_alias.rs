@@ -17,11 +17,10 @@ fn files<'a>(list: &'a [(&'a str, Json)]) -> impl Fn(&str) -> Option<Json> + 'a 
 fn salle() -> Json {
     json!({
         "id": "salle",
-        "requires": ["game.engine"],
         "variables": { "pilier": true },
         "installed": [{ "id": "game.engine", "config": { "startScene": "salle_room" } }],
         "data": { "scenes": [
-            { "id": "salle_room", "role": "level", "requires": ["game.engine"], "nodes": [
+            { "id": "salle_room", "role": "level", "nodes": [
                 { "name": "Pilier", "id": "pilier", "type": "shape", "visible": { "$var": "pilier" } }
             ] },
             { "id": "salle_maison", "role": "level", "file": "../scenes/maison.json" }
@@ -30,11 +29,11 @@ fn salle() -> Json {
 }
 
 fn maison() -> Json {
-    json!({ "requires": ["game.engine"], "nodes": [{ "name": "Mur", "id": "mur", "type": "shape" }] })
+    json!({ "nodes": [{ "name": "Mur", "id": "mur", "type": "shape" }] })
 }
 
 fn master(file: &str) -> Json {
-    json!({ "id": "demo", "requires": ["game.engine"], "includes": [{ "file": file, "as": "banc" }] })
+    json!({ "id": "demo", "includes": [{ "file": file, "as": "banc" }] })
 }
 
 #[test]

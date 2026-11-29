@@ -6,9 +6,9 @@ use gripforge_scene_format::{project::pack, project::validate_project, Registry}
 use serde_json::{json, Value as Json};
 
 fn project(sources: Json) -> Json {
-    json!({ "id": "arena", "sources": sources, "requires": ["game.engine"],
+    json!({ "id": "arena", "sources": sources,
         "installed": [{ "id": "game.engine", "version": "1.0.0", "config": { "startScene": "level" } }],
-        "data": { "scenes": [{ "id": "level", "role": "level", "requires": ["game.engine"],
+        "data": { "scenes": [{ "id": "level", "role": "level",
             "nodes": [{ "name": "Spawn", "type": "entry" }] }] } })
 }
 

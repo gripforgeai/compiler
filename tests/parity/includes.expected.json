@@ -293,9 +293,6 @@
               "type": "group"
             }
           ],
-          "requires": [
-            "game.engine"
-          ],
           "role": "level",
           "title": "salle de preuve"
         }

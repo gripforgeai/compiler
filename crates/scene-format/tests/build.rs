@@ -18,10 +18,10 @@ fn shelf() -> Json {
 
 /// One scene inline (annex), one in its file (level) instancing the shelf.
 fn project() -> Json {
-    json!({ "id": "arena", "requires": ["game.engine"], "installed": [{ "id": "game.engine", "config": { "startScene": "level" } }],
+    json!({ "id": "arena", "installed": [{ "id": "game.engine", "config": { "startScene": "level" } }],
         "data": { "scenes": [
             { "id": "level", "role": "level", "file": "scenes/level.gfscene" },
-            { "id": "annex", "role": "level", "requires": ["game.engine"], "nodes": [
+            { "id": "annex", "role": "level", "nodes": [
                 { "name": "Crate", "id": "annex_crate", "type": "model", "model": { "asset": "crate" } },
                 { "name": "Rock", "type": "model", "model": { "asset": "boulder" } }
             ] }
@@ -30,7 +30,7 @@ fn project() -> Json {
 }
 
 fn level() -> Json {
-    json!({ "requires": ["game.engine"], "nodes": [
+    json!({ "nodes": [
         { "name": "Spawn", "type": "entry" },
         { "name": "Shelf", "type": "scene", "scene": "scenes/shelf.gfscene", "position": [4, 0, 0],
           "overrides": { "book": { "visible": false } } }
@@ -46,7 +46,7 @@ fn disk() -> Vec<(&'static str, Json)> {
 
 #[test]
 fn a_file_with_invalid_fields_loads_with_the_defaults_and_warns() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Box", "type": "shape", "position": "here", "shape": { "radius": "big" }, "visible": "yes",
           "kits": { "game.engine": "not an object" }, "on": [{ "when": "fly", "do": [] }] }
     ] });
@@ -69,7 +69,7 @@ fn a_file_with_invalid_fields_loads_with_the_defaults_and_warns() {
         json!([0, 0, 0]),
         "the node is placed, at the default position"
     );
-    let p = json!({ "id": "p", "requires": ["game.engine"], "installed": [{ "id": "game.engine" }],
+    let p = json!({ "id": "p", "installed": [{ "id": "game.engine" }],
         "data": { "scenes": [{ "id": "s", "file": "s.gfscene" }] } });
     assert!(!has_errors(&validate_project(
         &p,
@@ -79,17 +79,16 @@ fn a_file_with_invalid_fields_loads_with_the_defaults_and_warns() {
 }
 
 #[test]
-fn a_required_kit_missing_stays_the_one_error() {
+fn an_old_requires_of_a_scene_is_no_error_any_more() {
     let mut p = project();
     p["data"]["scenes"][1]["requires"] = json!(["game.engine", "core.light"]);
     let list = disk();
     let issues = validate_project(&p, &files(&list), &Registry::base());
-    let errors: Vec<&str> = issues
-        .iter()
-        .filter(|i| i.is_error())
-        .map(|i| i.code)
-        .collect();
-    assert_eq!(errors, ["kit_required_missing"]);
+    assert!(!has_errors(&issues), "{issues:?}");
+    assert!(
+        issues.iter().any(|i| i.code == "requires_unused"),
+        "{issues:?}"
+    );
 }
 
 #[test]
@@ -112,7 +111,7 @@ fn an_inline_scene_is_checked_and_given_to_game_engine_like_a_file() {
 
 #[test]
 fn a_node_is_found_by_its_path_or_by_its_id() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Crate", "id": "crate_1", "type": "shape" },
         { "name": "Other", "id": "crate_1", "type": "shape" },
         { "name": "Door", "type": "trigger", "on": [{ "when": "enter", "do": [{ "hide": {}, "on": "crate_1" }] }] }
@@ -183,9 +182,9 @@ fn a_rotation_written_as_a_quaternion_reads_as_its_degrees() {
 
 /// A project with core.physics installed and one scene whose crate carries a core.physics section.
 fn physics_project(run: Option<Json>) -> Json {
-    let mut p = json!({ "id": "arena", "requires": ["game.engine", "core.physics"],
+    let mut p = json!({ "id": "arena",
         "installed": [{ "id": "game.engine", "config": { "startScene": "level" } }, { "id": "core.physics" }],
-        "data": { "scenes": [{ "id": "level", "role": "level", "requires": ["game.engine", "core.physics"], "nodes": [
+        "data": { "scenes": [{ "id": "level", "role": "level", "nodes": [
             { "name": "Crate", "type": "shape", "kits": { "core.physics": { "body": "dynamic" } } },
             { "name": "Wall", "type": "shape", "kits": { "core.physics": { "body": "static" } } }
         ] }] } });

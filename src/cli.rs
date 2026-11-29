@@ -75,7 +75,7 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
         return 0;
     }
     if a.version {
-        out(crate::core::VERSION);
+        out(crate::core::COMPILER_VERSION);
         return 0;
     }
     if a.resolve {

@@ -494,9 +494,6 @@
         "title": "salle de preuve",
         "kind": "3d",
         "role": "level",
-        "requires": [
-          "game.engine"
-        ],
         "nodes": [
           {
             "name": "Start",
@@ -577,9 +574,6 @@
         "enabled": {
           "$var": "annexe"
         },
-        "requires": [
-          "game.engine"
-        ],
         "nodes": []
       }
     ],

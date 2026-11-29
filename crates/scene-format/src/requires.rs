@@ -1,17 +1,24 @@
-//! The kits a file needs (`requires`), for the whole file, never per node: `"core.physics"` or
-//! `{ "id": "core.physics", "version": "^1" }`. Not an installation: a missing kit refuses the scene with what to install;
-//! the build, the CLI and the MCP read these lists to propose or install the kits (docs/dev-builder.md).
+//! The `requires` a project or a scene used to write, no longer read (decision of Damien 29/11: the author of a project
+//! writes `installed` only; what a kit needs lives in ITS kit.api.json, checked by `kit_required`, crate::kits, the one
+//! check). An old file that still writes it is read without error, with one warning per file ([`REQUIRES_UNUSED`]).
+//! Also the version ranges every reader shares ([`satisfies`]: the minimum compiler of a kit, crate::kits).
 
 use crate::issue::Issue;
-use serde_json::Value as Json;
 
-/// One required kit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Require {
-    /// The kit id (`core.physics`).
-    pub id: String,
-    /// The range of versions (`^1`, `~1.2`, `>=1.4.0`, `1.2.3`, `*`), empty for any.
-    pub version: String,
+/// The stable code of a `requires` still written by a project, a scene or an included project: a warning, never
+/// promoted by the strict build.
+pub const REQUIRES_UNUSED: &str = "requires_unused";
+
+/// The warning of a `requires` still written in `file` (a project, an included project, a scene file, `#<id>` for a
+/// scene inline in the project).
+pub fn unused(file: &str) -> Issue {
+    Issue::warning(
+        REQUIRES_UNUSED,
+        "the field requires is not read any more: the kits of a game are its installed list, what a kit needs is in its kit.api.json",
+        "remove requires; list every kit of the game in installed of the project",
+    )
+    .in_file(file)
+    .at("", "requires")
 }
 
 /// Whether a kit id is well formed: `domain.name` in lowercase (`core.physics`, `asset.meta`).
@@ -27,79 +34,6 @@ pub fn is_kit_id(s: &str) -> bool {
         && first.starts_with(|c: char| c.is_ascii_lowercase())
         && s.contains('.')
         && parts.all(ok)
-}
-
-/// Read a `requires` list; what cannot be read is an issue (`requires_invalid`), the rest is kept.
-pub fn read(raw: Option<&Json>, issues: &mut Vec<Issue>) -> Vec<Require> {
-    let mut out: Vec<Require> = Vec::new();
-    let Some(raw) = raw else { return out };
-    let Some(list) = raw.as_array() else {
-        issues.push(Issue::warning("requires_invalid", "requires is not a list", "write requires as a list: [\"game.engine\", { \"id\": \"<family>.<name>\", \"version\": \"^1\" }]").at("", "requires"));
-        return out;
-    };
-    for (i, r) in list.iter().enumerate() {
-        let (id, version) = match r {
-            Json::String(s) => (s.clone(), String::new()),
-            Json::Object(o) => (
-                o.get("id").and_then(Json::as_str).unwrap_or("").to_string(),
-                o.get("version")
-                    .and_then(Json::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            ),
-            _ => (String::new(), String::new()),
-        };
-        if !is_kit_id(&id) {
-            issues.push(Issue::warning("requires_invalid", format!("requires[{i}] is not a kit id"), "write a kit id, <family>.<name>, or { \"id\": \"<family>.<name>\", \"version\": \"^1\" }").at("", &format!("requires[{i}]")));
-            continue;
-        }
-        if !version.is_empty() && parse_range(&version).is_none() {
-            issues.push(
-                Issue::warning(
-                    "requires_invalid",
-                    format!("the version range \"{version}\" of {id} cannot be read"),
-                    "write a range like \"^1\", \"~1.2\", \">=1.4.0\", \"1.2.3\" or \"*\"",
-                )
-                .at("", &format!("requires[{i}].version")),
-            );
-            continue;
-        }
-        if !out.iter().any(|x| x.id == id) {
-            out.push(Require { id, version });
-        }
-    }
-    out
-}
-
-/// The issues of the required kits that are not installed, or whose installed version is outside the range.
-/// `installed` gives each kit id and its version when known.
-pub fn check(requires: &[Require], installed: &[(String, Option<String>)]) -> Vec<Issue> {
-    let mut out = Vec::new();
-    for r in requires {
-        let Some((_, v)) = installed.iter().find(|(id, _)| *id == r.id) else {
-            let want = if r.version.is_empty() {
-                r.id.clone()
-            } else {
-                format!("{} {}", r.id, r.version)
-            };
-            out.push(Issue::error(
-                "kit_required_missing",
-                format!("the kit {} is required by this file but is not installed in the project", r.id),
-                format!("install {want} in the project (installed list), or remove it from requires if the file does not need it"),
-            ).at("", "requires"));
-            continue;
-        };
-        if let (Some(v), false) = (v, r.version.is_empty()) {
-            if !satisfies(v, &r.version) {
-                out.push(Issue::warning(
-                    "kit_version_mismatch",
-                    format!("the kit {} is installed in version {v}, outside the range {} this file requires", r.id, r.version),
-                    format!("install a version of {} that matches {}, or widen the range", r.id, r.version),
-                ).at("", "requires"));
-            }
-        }
-    }
-    out
 }
 
 fn nums(s: &str) -> Option<Vec<u64>> {
@@ -128,6 +62,11 @@ fn parse_range(r: &str) -> Option<(&str, Vec<u64>)> {
         }
     }
     nums(r).map(|n| ("=", n))
+}
+
+/// Whether a range can be read (`^1`, `~1.2`, `>=1.4.0`, `1.2.3`, `*`).
+pub fn is_range(r: &str) -> bool {
+    parse_range(r).is_some()
 }
 
 /// Whether a version (`1.22.0`) is inside a range (`^1`, `~1.2`, `>=1.4.0`, `1.2.3`, `*`).

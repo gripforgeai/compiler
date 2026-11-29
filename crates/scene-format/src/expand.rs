@@ -7,7 +7,6 @@
 use crate::issue::Issue;
 use crate::lower::lower;
 use crate::registry::Registry;
-use crate::requires;
 use serde_json::{json, Map, Value as Json};
 
 /// Where the loader puts the parsed scene files in the project's data.
@@ -71,7 +70,6 @@ pub fn expand_project(project: &Json, reg: &Registry) -> Option<Json> {
         .and_then(Json::as_object)
         .unwrap_or(&empty);
     let read = |p: &str| files.get(p).cloned();
-    let installed = installed_of(project);
     let mut issues: Vec<Issue> = Vec::new();
     let mut archetypes: Vec<Json> = data
         .get("archetypes")
@@ -95,24 +93,10 @@ pub fn expand_project(project: &Json, reg: &Registry) -> Option<Json> {
         let file = file.as_str();
         let id = o.get("id").and_then(Json::as_str).unwrap_or("");
         issues.extend(tree.issues.iter().cloned());
-        let missing: Vec<Issue> = requires::check(&tree.requires, &installed)
-            .into_iter()
-            .map(|i| i.in_file(file))
-            .collect();
-        let refused = missing.iter().any(|i| i.code == "kit_required_missing");
-        issues.extend(missing);
         let mut scene = o.clone();
         scene.remove("file");
         for k in crate::build::SCENE_FILE_KEYS {
             scene.remove(*k);
-        }
-        if refused {
-            // The scene is refused as a whole: nothing of it is placed, the flow entry stays so the game still runs.
-            for k in CONTENT_KEYS {
-                scene.remove(*k);
-            }
-            out_scenes.push(Json::Object(scene));
-            continue;
         }
         let low = lower(id, &tree, reg);
         issues.extend(low.issues);

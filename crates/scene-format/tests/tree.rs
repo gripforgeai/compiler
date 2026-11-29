@@ -67,13 +67,13 @@ fn a_child_is_placed_in_the_space_of_its_parent() {
 }
 
 #[test]
-fn a_sub_scene_is_instanced_with_its_overrides_and_its_requires() {
-    let shelf = json!({ "requires": ["core.light"], "nodes": [
+fn a_sub_scene_is_instanced_with_its_overrides() {
+    let shelf = json!({ "nodes": [
         { "name": "Book1", "type": "shape" },
         { "name": "Book2", "type": "shape" },
         { "name": "Lamp", "type": "light", "light": { "intensity": 2 } }
     ] });
-    let room = json!({ "requires": ["game.engine"], "nodes": [
+    let room = json!({ "nodes": [
         { "name": "Shelf", "type": "scene", "scene": "props/shelf.gfscene", "position": [4, 0, 0],
           "overrides": { "Book2": { "visible": false }, "Lamp": { "light": { "intensity": 0.5 } }, "Nope": { "visible": false } } }
     ] });
@@ -97,8 +97,6 @@ fn a_sub_scene_is_instanced_with_its_overrides_and_its_requires() {
         (get("Shelf/Book1").world.position[0] - 4.0).abs() < 1e-12,
         "placed under the instance node"
     );
-    let req: Vec<&str> = t.requires.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(req, ["game.engine", "core.light"]);
     assert_eq!(codes(&t), ["override_orphan"]);
 }
 

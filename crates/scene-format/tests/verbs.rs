@@ -10,9 +10,9 @@ fn files<'a>(list: &'a [(&'a str, Json)]) -> impl Fn(&str) -> Option<Json> + 'a 
 }
 
 fn project(call: Json) -> Json {
-    json!({ "id": "p", "requires": ["game.engine"], "installed": [{ "id": "game.engine" }],
+    json!({ "id": "p", "installed": [{ "id": "game.engine" }],
         "data": {
-            "scenes": [{ "id": "s", "role": "level", "requires": ["game.engine"], "nodes": [] }],
+            "scenes": [{ "id": "s", "role": "level", "nodes": [] }],
             "scripts": [{ "id": "pause", "rules": [{
                 "when": { "event": "core.input.action", "match": { "action": "pause" } },
                 "then": [{ "emit": { "topic": "x" } }, call]
@@ -59,7 +59,7 @@ fn a_call_written_as_service_dot_method_is_valid() {
 
 #[test]
 fn a_binding_of_a_node_with_a_call_object_is_an_error() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Door", "type": "trigger", "on": [{ "when": "enter",
             "do": [{ "call": { "service": "shop.prices", "method": "open" } }] }] }
     ] });

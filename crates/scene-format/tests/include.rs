@@ -20,7 +20,6 @@ fn codes(issues: &[Issue]) -> Vec<&'static str> {
 fn salle() -> Json {
     json!({
         "id": "salle",
-        "requires": ["game.engine"],
         "variables": { "pilier": true, "annexe": true },
         "installed": [
             { "id": "game.engine", "config": { "startScene": "salle_room", "tick": { "hz": 30 } } },
@@ -28,7 +27,7 @@ fn salle() -> Json {
         ],
         "data": {
             "scenes": [
-                { "id": "salle_room", "role": "level", "requires": ["game.engine"], "nodes": [
+                { "id": "salle_room", "role": "level", "nodes": [
                     { "name": "Pilier", "id": "pilier", "type": "shape",
                       "variables": { "shown": { "$var": "pilier" } },
                       "visible": { "$var": "pilier.shown" } },
@@ -38,7 +37,7 @@ fn salle() -> Json {
                     { "name": "Sun", "id": "sun", "type": "light", "light": { "intensity": 1.0 } }
                 ] },
                 { "id": "salle_maison", "role": "level", "file": "scenes/maison.json" },
-                { "id": "salle_annexe", "role": "level", "enabled": { "$var": "annexe" }, "requires": ["game.engine"], "nodes": [] }
+                { "id": "salle_annexe", "role": "level", "enabled": { "$var": "annexe" }, "nodes": [] }
             ],
             "archetypes": [{ "id": "box" }]
         }
@@ -46,13 +45,12 @@ fn salle() -> Json {
 }
 
 fn maison() -> Json {
-    json!({ "requires": ["game.engine"], "nodes": [{ "name": "Mur", "id": "mur", "type": "shape" }] })
+    json!({ "nodes": [{ "name": "Mur", "id": "mur", "type": "shape" }] })
 }
 
 fn master(entry: Json) -> Json {
     json!({
         "id": "core_light_demo",
-        "requires": ["core.light"],
         "includes": [entry],
         "installed": [{ "id": "core.light", "config": { "shadows": { "cascades": 3 } } }],
         "data": { "stations": [{ "id": "light-sun" }] }
@@ -94,10 +92,9 @@ fn the_master_gets_the_sub_file_its_kits_its_scenes_and_its_variables() {
         &files(&list),
     );
     assert!(issues.is_empty(), "{issues:?}");
-    // The master keeps its id; requires are the union.
+    // The master keeps its id; no requires is carried (installed only, Damien 29/11).
     assert_eq!(p["id"], json!("core_light_demo"));
-    let req = p["requires"].as_array().unwrap();
-    assert!(req.contains(&json!("game.engine")) && req.contains(&json!("core.light")));
+    assert!(p.get("requires").is_none(), "{p}");
     // installed: the sub-file's order, the master's config merged over.
     let ids: Vec<_> = p["installed"]
         .as_array()
@@ -534,10 +531,10 @@ fn a_list_that_drops_the_entries_of_a_layer_is_said() {
 fn a_library_of_sub_scenes_is_carried() {
     let list = vec![(
         "base/tiles.gripforge",
-        json!({ "id": "tiles", "data": { "scene_files": { "scenes/gate.gfscene": { "requires": ["game.engine"], "nodes": [{ "name": "Gate", "type": "group" }] } } } }),
+        json!({ "id": "tiles", "data": { "scene_files": { "scenes/gate.gfscene": { "nodes": [{ "name": "Gate", "type": "group" }] } } } }),
     )];
-    let game = json!({ "id": "g", "requires": ["game.engine"], "includes": [{ "file": "base/tiles.gripforge", "as": "tiles" }], "data": { "scenes": [
-        { "id": "track", "requires": ["game.engine"], "nodes": [{ "name": "A", "type": "scene", "scene": "tiles/scenes/gate.gfscene" }, { "name": "B", "type": "scene", "scene": "tiles/scenes/gate.gfscene" }] }] } });
+    let game = json!({ "id": "g", "includes": [{ "file": "base/tiles.gripforge", "as": "tiles" }], "data": { "scenes": [
+        { "id": "track", "nodes": [{ "name": "A", "type": "scene", "scene": "tiles/scenes/gate.gfscene" }, { "name": "B", "type": "scene", "scene": "tiles/scenes/gate.gfscene" }] }] } });
     let (out, issues) = resolve_project(&game, &files(&list));
     assert!(codes(&issues).is_empty(), "{issues:?}");
     assert!(

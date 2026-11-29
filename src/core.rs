@@ -21,7 +21,8 @@
 
 use gripforge_scene_format::expand::{expand_project, installed_of};
 use gripforge_scene_format::issue::{Issue, Level};
-use gripforge_scene_format::{project, requires, Registry};
+use gripforge_scene_format::requires::REQUIRES_UNUSED;
+use gripforge_scene_format::{kits as kit_needs, project, Registry};
 use serde_json::{json, Map, Value as Json};
 
 use crate::strict;
@@ -36,9 +37,18 @@ pub const LENIENT: &[&str] = &[
     "hud_not_placed",
     "light_not_placed",
     "camera_not_placed",
+    // An old `requires` is read without error (decision of Damien 29/11): a warning, never promoted.
+    REQUIRES_UNUSED,
 ];
-/// The version of this core (the package's).
+/// The version of this core's package (Cargo.toml): the version of the game's module, the tag of the SDK.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The version this compiler says (`--version`, op `version`, the `build` block of a built game) and compares to a kit's
+/// minimum (D2, Damien 29/11): `dev` unless built from a tag vX.Y.Z, whose workflow (.github/workflows/release.yml)
+/// gives the version in `GRIPFORGE_RELEASE_VERSION`.
+pub const COMPILER_VERSION: &str = match option_env!("GRIPFORGE_RELEASE_VERSION") {
+    Some(v) => v,
+    None => kit_needs::DEV_COMPILER,
+};
 
 /// One request, answered.
 pub fn run(req: &Json) -> Json {
@@ -50,7 +60,7 @@ pub fn run(req: &Json) -> Json {
         "pack" => pack(req),
         "resolve" => resolve(req),
         "code" => code(req),
-        "version" => json!({ "ok": true, "version": VERSION, "gameModule": GAME_MODULE }),
+        "version" => json!({ "ok": true, "version": COMPILER_VERSION, "gameModule": GAME_MODULE }),
         other => json!({ "ok": false, "issues": [{ "level": "error", "code": "op_unknown",
             "message": format!("unknown op {other:?}"), "fix": "op is check, pack, code, resolve or version" }] }),
     }
@@ -151,21 +161,19 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
         })
         .collect();
     let mut out: Vec<Json> = Vec::new();
-    // The versions the lock will hold, so that a `requires` range is checked against them.
-    let versioned = strict::with_versions(&written, &kits);
-    for i in project::validate_project(&versioned, &read, &reg) {
+    for i in project::validate_project(&written, &read, &reg) {
         let promoted = !lenient && i.level == Level::Warning && !LENIENT.contains(&i.code);
         out.push(located(&i, &by_file, promoted));
     }
     if !lenient {
         out.extend(strict::check(&project, &files, &kits, &reg));
     }
-    // Every kit the project installs or requires has its kit.api.json: the accessors come from it.
+    // Every kit the project installs has its kit.api.json: the accessors come from it.
     let known: Vec<&str> = kits
         .iter()
         .filter_map(|a| a.get("id").and_then(Json::as_str))
         .collect();
-    let mut named: Vec<(String, &str)> = installed_of(&project)
+    let named: Vec<(String, &str)> = installed_of(&project)
         .into_iter()
         .map(|(id, _)| (id, "installed"))
         .collect();
@@ -180,18 +188,23 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
             .map(|v| format!(" version {v}"))
             .unwrap_or_default()
     };
-    let mut sink = Vec::new();
-    for r in requires::read(project.get("requires"), &mut sink) {
-        if !named.iter().any(|(k, _)| *k == r.id) {
-            named.push((r.id.clone(), "requires"));
-        }
-    }
-    for (id, field) in named {
+    for (id, field) in &named {
         if !known.contains(&id.as_str()) {
             out.push(json!({ "level": "error", "code": "kit_unknown", "field": field,
-                "message": format!("the kit {id}{} is not in the project: no kit.api.json for it among the kits of the project, so no accessor to call it", version_of(&id)),
+                "message": format!("the kit {id}{} is not in the project: no kit.api.json for it among the kits of the project, so no accessor to call it", version_of(id)),
                 "fix": format!("install the kits of the project ({}), or give the folder of the kits with --kits-path <dir> (<kit>/kit.api.json); check the id {id} (the kits are named like core.light)", crate::project::INSTALL_KITS) }));
         }
+    }
+    // The minimum compiler of each published kit (D2, Damien 29/11): a kit in development takes `dev`.
+    let ids: Vec<&str> = named.iter().map(|(id, _)| id.as_str()).collect();
+    let apis: Map<String, Json> = kits
+        .iter()
+        .filter_map(|a| Some((a.get("id")?.as_str()?.to_string(), a.clone())))
+        .collect();
+    for i in kit_needs::check_compiler(&ids, &Json::Object(apis), COMPILER_VERSION) {
+        let mut o = i.to_json();
+        o["field"] = json!("installed");
+        out.push(o);
     }
     (out, scenes)
 }
@@ -274,10 +287,11 @@ pub fn pack(req: &Json) -> Json {
             .unwrap_or("");
         DEV_KITS.contains(&id)
     };
-    for key in ["installed", "requires"] {
-        if let Some(a) = game["project"].get_mut(key).and_then(Json::as_array_mut) {
-            a.retain(|v| !dev(v));
-        }
+    if let Some(a) = game["project"]
+        .get_mut("installed")
+        .and_then(Json::as_array_mut)
+    {
+        a.retain(|v| !dev(v));
     }
     if let Some(a) = game["project"]
         .get_mut("installed")
@@ -298,7 +312,7 @@ pub fn pack(req: &Json) -> Json {
             json!({ "version": VERSION, "enabled": true, "dependencies": {} }),
         );
     }
-    game["build"] = json!({ "schema": "gripforge.build/1", "compiler": VERSION, "gameModule": GAME_MODULE,
+    game["build"] = json!({ "schema": "gripforge.build/1", "compiler": COMPILER_VERSION, "gameModule": GAME_MODULE,
         "scenes": scenes.iter().map(|s| s["id"].clone()).collect::<Vec<_>>() });
     report(issues, json!({ "scenes": scenes, "game": game }))
 }

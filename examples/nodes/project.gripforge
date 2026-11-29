@@ -1,14 +1,12 @@
 {
   "id": "node_types",
   "name": "Node types",
-  "requires": ["test.nodes"],
   "installed": [{ "id": "test.nodes" }],
   "data": {
     "scenes": [
       {
         "id": "yard",
         "kind": "3d",
-        "requires": ["test.nodes"],
         "nodes": [
           {
             "name": "Wall",

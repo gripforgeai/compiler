@@ -96,6 +96,9 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build
         shell: bash
+        # The version the binary says (--version): the release's; any build without it says `dev` (src/core.rs).
+        env:
+          GRIPFORGE_RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: cargo build --release --locked --bin gripforge-build --target "${{ matrix.target }}"
       - name: Run it on this platform (--version, --check on the example room)
         shell: bash

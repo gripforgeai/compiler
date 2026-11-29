@@ -364,7 +364,8 @@ fn the_command_line_its_mistakes_and_exit_codes() {
     assert!(err.contains("usage:"));
     assert_eq!(run(&["--help"]).0, 0);
     let (code, out, _) = run(&["--version"]);
-    assert_eq!((code, out.trim()), (0, env!("CARGO_PKG_VERSION")));
+    // D2 (Damien 29/11): `dev` unless built from a tag vX.Y.Z (release.yml gives GRIPFORGE_RELEASE_VERSION).
+    assert_eq!((code, out.trim()), (0, "dev"));
 }
 
 #[test]

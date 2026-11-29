@@ -341,9 +341,6 @@
               "type": "group"
             }
           ],
-          "requires": [
-            "game.engine"
-          ],
           "role": "level",
           "title": "salle de preuve"
         },
@@ -351,9 +348,6 @@
           "id": "salle_annexe",
           "kind": "3d",
           "nodes": [],
-          "requires": [
-            "game.engine"
-          ],
           "role": "level",
           "title": "annexe"
         }

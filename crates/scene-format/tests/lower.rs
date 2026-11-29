@@ -1,8 +1,6 @@
 //! A scene file lowered into game.engine's documents, the required kits, the sections, and the packing of a project.
 
-use gripforge_scene_format::{
-    expand::expand_project, lower::lower, project, requires, tree::resolve, Registry,
-};
+use gripforge_scene_format::{lower::lower, project, requires, tree::resolve, Registry};
 use serde_json::{json, Value as Json};
 
 fn files<'a>(list: &'a [(&'a str, Json)]) -> impl Fn(&str) -> Option<Json> + 'a {
@@ -10,7 +8,7 @@ fn files<'a>(list: &'a [(&'a str, Json)]) -> impl Fn(&str) -> Option<Json> + 'a 
 }
 
 fn level() -> Json {
-    json!({ "requires": ["game.engine"], "nodes": [
+    json!({ "nodes": [
         { "name": "Spawn", "type": "entry", "rotation": [0, 90, 0] },
         { "name": "Hall", "position": [0, 0, -6], "children": [
             { "name": "Crate", "type": "model", "model": { "asset": "models/crate.glb" }, "position": [2, 0, 0],
@@ -112,38 +110,12 @@ fn version_ranges() {
 }
 
 fn project_of(installed: Json) -> Json {
-    json!({ "id": "arena", "requires": ["game.engine"], "installed": installed,
+    json!({ "id": "arena", "installed": installed,
         "data": { "scenes": [{ "id": "level", "role": "level", "file": "level.gfscene" }] } })
 }
 
 #[test]
-fn a_missing_required_kit_refuses_the_scene_and_says_what_to_install() {
-    let mut scene = level();
-    scene["requires"] = json!(["game.engine", { "id": "core.physics", "version": "^1" }]);
-    let mut p = project_of(json!([{ "id": "game.engine", "version": "1.22.0" }]));
-    p["data"]["scene_files"] = json!({ "level.gfscene": scene });
-    let x = expand_project(&p, &Registry::base()).expect("expanded");
-    let s = &x["data"]["scenes"][0];
-    assert!(
-        s.get("instances").is_none() && s.get("data").is_none_or(|d| d.get("zones").is_none()),
-        "nothing of a refused scene is placed: {s}"
-    );
-    let i = &x["data"]["scene_file_issues"][0];
-    assert_eq!(
-        (i["code"].as_str(), i["level"].as_str()),
-        (Some("kit_required_missing"), Some("error"))
-    );
-    assert!(
-        i["fix"]
-            .as_str()
-            .unwrap()
-            .contains("install core.physics ^1"),
-        "{i}"
-    );
-}
-
-#[test]
-fn a_section_is_checked_against_its_kit_and_the_requires_of_the_file() {
+fn a_section_is_checked_against_its_kit_and_the_installed_kits() {
     let api = json!({ "id": "core.physics", "expose": [
         { "id": "core.physics.collider", "for": ["scene"], "at": "node", "nodeTypes": ["model", "shape"],
           "props": { "body": { "type": "enum", "choices": ["static", "dynamic"], "default": "static" } },
@@ -151,7 +123,7 @@ fn a_section_is_checked_against_its_kit_and_the_requires_of_the_file() {
     ] });
     let mut reg = Registry::base();
     reg.add_kit_api(&api);
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Crate", "type": "shape", "kits": { "core.physics": { "body": "flying", "mass": 3 } } }
     ] });
     let list = [("level.gfscene", scene)];
@@ -169,7 +141,7 @@ fn a_section_is_checked_against_its_kit_and_the_requires_of_the_file() {
         [
             "section_invalid",
             "section_field_unknown",
-            "section_not_required"
+            "section_not_installed"
         ]
     );
     assert!(
@@ -193,7 +165,7 @@ fn a_section_of_the_scene_is_checked_against_the_elements_exposed_on_the_scene()
     ] });
     let mut reg = Registry::base();
     reg.add_kit_api(&api);
-    let scene = json!({ "requires": ["game.engine", "core.physics"],
+    let scene = json!({
         "kits": { "core.physics": { "gravity": "down" } },
         "nodes": [
             { "name": "Floor", "type": "group", "kits": { "core.physics": { "size": [4, 1, 4] } } },
@@ -267,7 +239,7 @@ fn the_project_level_of_a_kit_is_checked_against_its_config_schema() {
         "properties": { "gravity": { "type": "array", "default": [0, -9.81, 0] }, "defaultMass": { "type": "number", "default": 1 } } } });
     let mut reg = Registry::base();
     reg.add_kit_api(&api);
-    let project = json!({ "id": "t", "requires": ["game.engine", "core.physics"],
+    let project = json!({ "id": "t",
         "installed": [{ "id": "game.engine" }, { "id": "core.physics", "config": { "gravity": "down", "defaultMass": 2, "wind": 1 } }],
         "data": { "scenes": [{ "id": "a", "role": "level", "nodes": [] }] } });
     let list: [(&str, Json); 0] = [];
@@ -291,7 +263,7 @@ fn the_common_key_debugger_of_a_kit_config_is_accepted_by_a_closed_schema_as_gam
         "properties": { "defaultMass": { "type": "number", "default": 1 } } } });
     let mut reg = Registry::base();
     reg.add_kit_api(&api);
-    let project = json!({ "id": "t", "requires": ["game.engine", "core.physics"],
+    let project = json!({ "id": "t",
         "installed": [{ "id": "game.engine" }, { "id": "core.physics", "config": { "debugger": { "icon": "cube" } } }],
         "data": { "scenes": [{ "id": "a", "role": "level", "nodes": [] }] } });
     let list: [(&str, Json); 0] = [];
@@ -312,7 +284,7 @@ fn the_spec_of_an_element_names_the_type_asset_archetype_and_entity_of_its_node(
     ] });
     let mut reg = Registry::base();
     reg.add_kit_api(&api);
-    let scene = json!({ "requires": ["game.engine", "core.physics"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Hall", "children": [
             { "name": "Door", "type": "model", "model": { "asset": "models/door.glb" },
               "kits": { "game.engine": { "archetype": "door" }, "core.physics": { "kind": "door" } } },
@@ -386,7 +358,7 @@ fn collision_and_animation_nodes_are_children_of_the_tree_read_by_their_kit() {
     reg.add_kit_api(&api);
     reg.add_kit_api(&anim);
     // A group with no model nor entity (an invisible wall), moved and turned: its two shapes follow it.
-    let scene = json!({ "requires": ["core.physics", "core.animation"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Wall", "type": "group", "position": [10, 0, 0], "rotation": [0, 90, 0], "children": [
             { "name": "Low", "type": "collision", "position": [0, 0.5, 0], "collision": { "size": [4, 1, 0.2] } },
             { "name": "High", "type": "collision", "position": [0, 2, 0], "collision": { "shape": "sphere", "type": "dynamic", "speed": 3 } }
@@ -476,10 +448,10 @@ fn the_code_of_a_collision_under_a_group_gives_its_kit_the_parent_as_dev_builder
     ] });
     let mut reg = Registry::base();
     reg.add_kit_api(&api);
-    let project = json!({ "id": "p", "requires": ["game.engine", "core.physics"],
+    let project = json!({ "id": "p",
         "installed": [{ "id": "game.engine", "config": { "startScene": "level" } }, { "id": "core.physics" }],
         "data": { "scenes": [{ "id": "level", "role": "level", "file": "scenes/level.gfscene" }] } });
-    let scene = json!({ "requires": ["core.physics"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Wall", "type": "group", "children": [
             { "name": "Low", "type": "collision", "collision": { "size": [4, 1, 0.2] } }
         ] }
@@ -512,7 +484,7 @@ fn a_watch_node_of_core_physics_is_checked_with_a_fix_and_read_by_its_kit_as_its
         reg.node_types.contains_key("watch"),
         "core.physics declares the node type watch"
     );
-    let scene = json!({ "requires": ["core.physics"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Door", "type": "shape", "shape": { "shape": "box" }, "position": [0, 1, -8], "children": [
             { "name": "Near", "type": "watch", "watch": { "kind": "around", "radius": 3, "tags": ["hero"], "radiu": 2 } }
         ] }
@@ -553,7 +525,7 @@ fn a_watch_node_of_core_physics_is_checked_with_a_fix_and_read_by_its_kit_as_its
 fn a_shape_under_a_node_that_has_an_entity_hangs_under_it() {
     // A crate holds its states on a group (an element) and is drawn by its child shape; a ball is a shape with a
     // shape under it; a lamp under a plain group follows nobody.
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Crate", "id": "crate", "position": [-6, 0.4, 0],
           "entity": { "states": { "crate": { "values": ["intact", "broken"] } } },
           "children": [
@@ -591,7 +563,7 @@ fn a_shape_under_a_node_that_has_an_entity_hangs_under_it() {
 fn an_element_keeps_the_place_its_node_asks_for() {
     // A vase holds its states on a group (an element) raised on its pedestal: `kits.game.engine.place: none` keeps the
     // place the file gives it; without it, game.engine's default (ground) is left as it is.
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Vase", "id": "vase", "position": [-2, 1.2, 0], "kits": { "game.engine": { "place": "none" } },
           "entity": { "states": { "vase": { "values": ["intact", "broken"] } } } },
         { "name": "Crate", "id": "crate", "position": [-6, 0.4, 0],
@@ -629,7 +601,7 @@ fn collision_children_replace_the_automatic_solid_of_their_parent() {
     let mut reg = Registry::base();
     reg.add_kit_api(&api);
     let solid = json!({ "game.engine": { "place": "none", "set": { "solid": { "shape": "box", "size": [3, 1, 1] } } } });
-    let scene = json!({ "requires": ["game.engine", "core.physics"], "nodes": [
+    let scene = json!({ "nodes": [
         // An L made of two boxes: the drawn shape is one bar, its collision the two boxes of the L.
         { "name": "Corner", "id": "corner", "type": "shape", "shape": { "shape": "box", "size": [3, 1, 1] }, "kits": solid, "children": [
             { "name": "Long", "type": "collision", "collision": { "shape": "box", "size": [3, 1, 1] } },
@@ -678,7 +650,7 @@ fn collision_children_replace_the_automatic_solid_of_their_parent() {
 #[test]
 fn a_group_that_carries_a_game_engine_section_is_an_entity_of_its_named_archetype() {
     // The node `player` of a template: a group with no states, which names its archetype (its values) and its place.
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "player", "id": "player", "type": "group",
           "kits": { "game.engine": { "archetype": "vitals", "place": "none", "tags": ["hero"] } } },
         { "name": "Marker", "type": "group", "kits": { "game.engine": { "tags": ["mark"] } } },
@@ -705,7 +677,7 @@ fn a_group_that_carries_a_game_engine_section_is_an_entity_of_its_named_archetyp
 
 #[test]
 fn a_shape_node_that_names_its_archetype_gives_the_instance_its_shape() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Target", "id": "target_1", "type": "shape",
           "shape": { "shape": "box", "size": [0.8, 2, 0.2], "color": "#d5603a" }, "position": [0, 1, 8],
           "kits": { "game.engine": { "archetype": "fps_target", "place": "none",
@@ -741,7 +713,7 @@ fn a_shape_node_that_names_its_archetype_gives_the_instance_its_shape() {
 
 #[test]
 fn the_bindings_of_an_entity_make_its_own_script_where_self_is_its_entity() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Mannequin", "type": "shape", "shape": { "shape": "capsule", "radius": 0.3, "height": 1.6 },
           "entity": { "states": { "locked": { "default": false } } },
           "on": [{ "when": "event", "event": "locomotion.third_person.locked",
@@ -779,7 +751,7 @@ fn the_bindings_of_an_entity_make_its_own_script_where_self_is_its_entity() {
 
 #[test]
 fn what_cannot_be_given_to_game_engine_is_said_never_left_out_in_silence() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Hidden", "type": "shape", "visible": false,
           "on": [{ "when": "event", "event": "room.go", "do": [{ "emit": { "topic": "room.hidden" } }] }] },
         { "name": "Sun", "type": "light",
@@ -818,7 +790,7 @@ fn what_cannot_be_given_to_game_engine_is_said_never_left_out_in_silence() {
 
 #[test]
 fn a_model_node_that_names_its_archetype_gives_the_instance_its_material_never_its_file() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Hero", "id": "hero", "type": "model",
           "model": { "asset": "models/other.glb", "material": { "color": "#3a7bd5" } },
           "kits": { "game.engine": { "archetype": "player" } } },
@@ -849,7 +821,7 @@ fn a_model_node_that_names_its_archetype_gives_the_instance_its_material_never_i
 
 #[test]
 fn a_node_hidden_by_its_parent_gives_nothing_and_its_bindings_are_said() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Attic", "type": "group", "visible": false, "children": [
             { "name": "Chest", "type": "shape",
               "on": [{ "when": "event", "event": "room.open", "do": [{ "emit": { "topic": "room.chest" } }] }] }
@@ -866,7 +838,7 @@ fn a_node_hidden_by_its_parent_gives_nothing_and_its_bindings_are_said() {
 
 #[test]
 fn a_binding_that_aims_at_a_node_without_an_entity_is_said_for_interact_self_entity_and_on_self() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Sun", "type": "light", "on": [
             { "when": "interact", "do": [{ "emit": { "topic": "room.sun" } }] },
             { "when": "event", "event": "room.noon",
@@ -901,7 +873,7 @@ fn a_binding_that_aims_at_a_node_without_an_entity_is_said_for_interact_self_ent
 fn the_scripts_of_the_entities_come_before_the_scenes_whatever_the_order_of_the_nodes() {
     // The zone and the light come first in the file; the scene's script still comes after every entity's, so the
     // rules of zones, entries and nodes without an entity run after those of the entities.
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Door", "type": "trigger", "trigger": { "shape": "box", "size": [2, 3, 1] },
           "on": [{ "when": "enter", "do": [{ "emit": { "topic": "room.door" } }] }] },
         { "name": "Sun", "type": "light",
@@ -946,7 +918,7 @@ fn a_node_a_kit_places_says_that_its_game_engine_section_and_its_states_are_not_
     ] });
     let mut reg = Registry::base();
     reg.add_kit_api(&api);
-    let scene = json!({ "requires": ["game.engine", "world.scatter"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Rock", "type": "shape", "entity": { "states": { "moved": { "default": false } } },
           "kits": { "world.scatter": {}, "game.engine": { "tags": ["rock"] } } },
         { "name": "Bush", "type": "group", "kits": { "world.scatter": {} } }
@@ -968,7 +940,7 @@ fn a_node_a_kit_places_says_that_its_game_engine_section_and_its_states_are_not_
 
 #[test]
 fn the_bindings_of_a_model_node_left_out_for_want_of_an_asset_are_said() {
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Ghost", "type": "model", "model": {},
           "on": [{ "when": "event", "event": "room.go", "do": [{ "emit": { "topic": "room.ghost" } }] }] }
     ] });

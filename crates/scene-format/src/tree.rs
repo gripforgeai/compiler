@@ -6,7 +6,7 @@ use crate::issue::Issue;
 use crate::math::Transform;
 use crate::path::{is_name, join, project_path_error};
 use crate::registry::{expected, fits, At, Registry, ELEMENT_KEY};
-use crate::requires::{self, is_kit_id, Require};
+use crate::requires::{self, is_kit_id};
 use serde_json::{Map, Value as Json};
 use std::collections::BTreeMap;
 
@@ -48,8 +48,6 @@ pub struct Node {
 /// A scene file read and resolved.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tree {
-    /// The kits the file and its sub-scenes need.
-    pub requires: Vec<Require>,
     /// Every node, parents before children, in the order of the files.
     pub nodes: Vec<Node>,
     /// The scene's own sections (`kits`).
@@ -171,7 +169,7 @@ impl Walk<'_> {
                 Issue::warning(
                     "file_invalid",
                     "the scene file is not a JSON object",
-                    "write the scene as { \"requires\": [...], \"nodes\": [...] }",
+                    "write the scene as { \"nodes\": [...] }",
                 ),
                 file,
             );
@@ -191,15 +189,16 @@ impl Walk<'_> {
                 );
             }
         }
-        let mut found = Vec::new();
-        let reqs = requires::read(o.get("requires"), &mut found);
-        for i in found {
-            self.issue(i, file);
-        }
-        for r in reqs {
-            if !self.tree.requires.iter().any(|x| x.id == r.id) {
-                self.tree.requires.push(r);
-            }
+        // No longer read (decision of Damien 29/11: installed only): said once per file, never refused.
+        // A sub-scene instanced twice says it once.
+        if o.contains_key("requires")
+            && !self
+                .tree
+                .issues
+                .iter()
+                .any(|i| i.code == requires::REQUIRES_UNUSED && i.file == file)
+        {
+            self.issue(requires::unused(file), file);
         }
         if top {
             if o.get("kits").is_some() {
