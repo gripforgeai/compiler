@@ -2,6 +2,12 @@
 
 ## [Unreleased] (0.1.2)
 
+- **`kit_required` judges for the target of the moment, `server` included** (decision of Damien 29/11, option B,
+  module-kits lot 11): `kits::SERVER_TARGET` (`"server"`) names a game played as the server of its match, the same
+  `project.gripforge` as the client run without a window (the native player's `--serve`). A dependency limited to
+  other targets does not hold there: game.engine without `core.scene` and `core.render` (targets `bevy`, `bevy-web`)
+  starts as a server and is refused on Bevy. A kit may name `server` in the `targets` of a dependency only a server
+  needs. Nothing else changes in `check_required`; the readers that play a server pass the target (module-kits).
 - **The author of a project writes `installed` only** (decision of Damien 29/11, D1, module-kits lot 11): a project, its
   scenes, the projects it includes and the templates no longer write `requires`. What a kit needs stays in ITS
   `kit.api.json` (`requires`, `dependencies`), checked by `kit_required` (`crates/scene-format/src/kits.rs`), the one
