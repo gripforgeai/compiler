@@ -79,8 +79,14 @@ fn slots(file: &Path, seen: &mut BTreeSet<PathBuf>, out: &mut Vec<(String, Strin
     let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     let (mine, includes) = hud_slots_of(&doc);
     out.extend(mine.into_iter().map(|(k, s)| (k, s, dir.clone())));
+    // An include written from the root (`#tests/…`) is read where the format reads it (`path::on_disk`, the one rule
+    // of a reader of a disk), as module-kits' build (game-hud.mjs `includedFile`) and the page (dev-hud.mjs, `dataUrl`).
     for inc in includes {
-        slots(&dir.join(inc), seen, out);
+        slots(
+            &gripforge_scene_format::path::on_disk(&dir, &inc),
+            seen,
+            out,
+        );
     }
 }
 
@@ -212,6 +218,35 @@ mod tests {
         assert!(
             hud["demo.npm/none"].get("file").is_none(),
             "an asset the project does not bring is left to the kits"
+        );
+    }
+
+    #[test]
+    fn an_include_written_from_the_root_is_read_from_the_root() {
+        let d = std::env::temp_dir().join(format!("gfc-hud-{}-alias", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("tests/parts")).unwrap();
+        std::fs::create_dir_all(d.join("games/one")).unwrap();
+        std::fs::write(
+            d.join("package.json"),
+            r##"{"imports":{"#tests/*":"./tests/*"}}"##,
+        )
+        .unwrap();
+        let part = json!({ "installed": [{ "id": "core.webui", "config": { "hud": { "game/side": { "asset": "demo.npm.side@^1" } } } }] });
+        std::fs::write(d.join("tests/parts/hud.gripforge"), part.to_string()).unwrap();
+        let doc = json!({ "id": "alias", "includes": [{ "file": "#tests/parts/hud.gripforge" }], "installed": [{ "id": "core.webui", "config": { "hud": {} } }] });
+        let project = d.join("games/one/project.gripforge");
+        std::fs::write(&project, doc.to_string()).unwrap();
+        asset(&d.join("tests/parts/hud/demo.npm.side"), "demo.npm.side");
+        let mut g = json!({ "project": { "installed": [{ "id": "core.webui", "config": { "hud": { "game/side": { "asset": "demo.npm.side@^1" } } } }] } });
+        let given = own_hud_files(&project, &d.join("games/one/.build"), &mut g);
+        assert_eq!(
+            given,
+            vec![(
+                "game/side".to_string(),
+                "../../../tests/parts/hud/demo.npm.side/".to_string()
+            )],
+            "the copy beside the included file, found from the root alias of the package.json"
         );
     }
 
