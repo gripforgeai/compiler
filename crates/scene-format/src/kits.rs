@@ -14,6 +14,8 @@
 //!   A dependency is needed when it has no `recommended` (`true`: a suggestion; `false`: facultative, the kit takes its
 //!   default without it, e.g. world.zones of the locomotions) and is not `optional` and, with `targets`, when the target
 //!   is one of them. `anyOf` is met by one of its kits present. A recommendation is never needed and never added.
+//!   The target is the one of the moment: the same project is checked for `bevy-web` in a page, for `bevy` in a
+//!   window, and for [`SERVER_TARGET`] when it is played as the server of its match.
 //!
 //! - `compiler` (decision of Damien 29/11, D2): the minimum version of the compiler a kit was published for
 //!   (`">=0.2.0"`, written by the tag). Absent or `"*"`: a kit in development, which takes any compiler, `dev` included
@@ -36,11 +38,20 @@ pub const KIT_COMPILER: &str = "kit_compiler";
 /// The compiler of a build that is not a tagged version.
 pub const DEV_COMPILER: &str = "dev";
 
+/// The target of a game played as the server of its match (decision of Damien 29/11, option B): the same
+/// `project.gripforge` as the client, run without a window, without a graphics device and without a frame drawn (the
+/// native player's `gripforge-player --serve`, rôle `server` of module-kits `docs/design/net.md`). A dependency limited
+/// to other targets does not hold there: what draws (game.engine's `core.scene` and `core.render`, targets `bevy` and
+/// `bevy-web`: « a dedicated server loads neither ») is never asked of a server. A kit names `server` in the `targets`
+/// of a dependency that only a server needs. Every reader that starts or checks a game played as a server passes it.
+pub const SERVER_TARGET: &str = "server";
+
 /// What the host itself provides to every kit: never a kit to list.
 pub const HOST_CAPABILITIES: &[&str] = &["runtime.core"];
 
-/// The kits of `installed` that need a kit (or capability) the list does not have, for `target` (`bevy-web`, `bevy`,
-/// `godot`…, the names of the gateways). `apis`: the `kit.api.json` of each kit, by id (`{ "<id>": { … } }`); a kit
+/// The kits of `installed` that need a kit (or capability) the list does not have, for `target`, the target of the
+/// moment (`bevy-web`, `bevy`, `godot`…, the names of the gateways, or [`SERVER_TARGET`] for a game played as the
+/// server of its match). `apis`: the `kit.api.json` of each kit, by id (`{ "<id>": { … } }`); a kit
 /// absent from it declares nothing. One [`KIT_REQUIRED`] error per lack, in the order of `installed` then of each
 /// kit's declarations; empty when nothing lacks.
 pub fn check_required(installed: &[&str], apis: &Json, target: &str) -> Vec<Issue> {
@@ -278,6 +289,45 @@ mod tests {
     #[test]
     fn a_dependency_of_another_target_is_not_needed() {
         assert!(check_required(&["game.engine"], &apis(), "godot").is_empty());
+    }
+
+    /// The server of a match (decision of Damien 29/11, option B): the same project as the client, played without a
+    /// window. game.engine without core.scene and core.render starts there (« a dedicated server loads neither ») and
+    /// is refused on Bevy; with both it starts on both.
+    #[test]
+    fn the_server_target_takes_no_dependency_of_the_drawing_targets() {
+        assert_eq!(SERVER_TARGET, "server");
+        assert!(check_required(&["game.engine"], &apis(), SERVER_TARGET).is_empty());
+        for bevy in ["bevy", "bevy-web"] {
+            let issues = check_required(&["game.engine"], &apis(), bevy);
+            assert_eq!(issues.len(), 2, "{bevy}: {issues:?}");
+            assert!(issues.iter().all(|i| i.code == KIT_REQUIRED));
+        }
+        let full = ["game.engine", "core.scene", "core.render"];
+        for target in [SERVER_TARGET, "bevy", "bevy-web"] {
+            assert!(
+                check_required(&full, &apis(), target).is_empty(),
+                "{target}"
+            );
+        }
+    }
+
+    /// A dependency that names the server holds on the server only: what a match server needs and a client does not.
+    #[test]
+    fn a_dependency_may_name_the_server_target() {
+        let apis = json!({ "net.match": { "dependencies": [
+            { "kit": "core.physics", "range": "*", "targets": ["server"], "reason": "r" }
+        ] } });
+        let issues = check_required(&["net.match"], &apis, SERVER_TARGET);
+        assert_eq!(issues.len(), 1);
+        assert!(
+            issues[0]
+                .message
+                .contains("a besoin de core.physics (cible server)"),
+            "{}",
+            issues[0].message
+        );
+        assert!(check_required(&["net.match"], &apis, "bevy-web").is_empty());
     }
 
     /// Criterion 3: a recommendation (or an optional kit) absent blocks nothing and is never added.
