@@ -622,3 +622,116 @@ fn vars_invalid() {
         assert_eq!(codes(&issues), vec!["vars_invalid"], "{p}");
     }
 }
+
+/// The columns the game adds to the entity rows (`columns`, the form of `gameSchema.columns` in a kit.api.json) and the
+/// restrictions it puts on who reads and writes them (`rights`, `{ "<column>": { "read": [...], "write": [...] } }`):
+/// kept by the resolution and the pack, never a `field_unknown`; `schema` stays the format's version.
+#[test]
+fn the_game_declares_its_columns_and_rights_and_the_pack_keeps_them() {
+    let list = disk();
+    let mut m = master(json!({ "file": "../base/salle.gripforge", "as": "salle" }));
+    let columns = json!([
+        { "name": "game.mood@1", "type": "f64", "default": 0, "read": ["*"] },
+        { "name": "game.speed@1", "type": "f64", "derived": true, "of": { "component": "car.state", "field": "speed" } }
+    ]);
+    let rights = json!({ "game.mood@1": { "write": ["game.engine"] } });
+    m["columns"] = columns.clone();
+    m["rights"] = rights.clone();
+    let (r, issues) = resolve_project(&m, &files(&list));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(r["columns"], columns);
+    assert_eq!(r["rights"], rights);
+    let issues = validate_project(&m, &files(&list), &Registry::base());
+    assert!(!codes(&issues).contains(&"field_unknown"), "{issues:?}");
+    let version = |_: &str| Some("0.1.0".to_string());
+    let game = pack(&m, &files(&list), &Registry::base(), &version).expect("packed");
+    assert_eq!(game["project"]["columns"], columns);
+    assert_eq!(game["project"]["rights"], rights);
+    assert_eq!(game["project"]["schema"], json!("gripforge.gameproject/1"));
+}
+
+/// The `columns` of an included file are united with the master's by `name`, its `rights` by column, as `vars` and
+/// `variables`: the same entry twice is one, one name given twice differently is an `include_conflict`.
+#[test]
+fn columns_and_rights_are_united_across_includes_and_a_name_given_twice_is_a_conflict() {
+    let mut list = disk();
+    list[0].1["columns"] = json!([
+        { "name": "salle.lit@1", "type": "bool" },
+        { "name": "salle.heat@1", "type": "f64" }
+    ]);
+    list[0].1["rights"] = json!({ "salle.lit@1": { "write": ["game.engine"] } });
+    let mut m = master(json!({ "file": "../base/salle.gripforge", "as": "salle" }));
+    m["columns"] = json!([
+        { "name": "salle.lit@1", "type": "bool" },
+        { "name": "game.mood@1", "type": "f64" }
+    ]);
+    m["rights"] = json!({ "game.mood@1": { "read": ["game.engine"] } });
+    let (r, issues) = resolve_project(&m, &files(&list));
+    assert!(issues.is_empty(), "{issues:?}");
+    let names: Vec<&str> = r["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["salle.lit@1", "salle.heat@1", "game.mood@1"]);
+    assert_eq!(
+        r["rights"],
+        json!({ "salle.lit@1": { "write": ["game.engine"] }, "game.mood@1": { "read": ["game.engine"] } })
+    );
+    m["columns"] = json!([{ "name": "salle.lit@1", "type": "f64" }]);
+    let (_, issues) = resolve_project(&m, &files(&list));
+    assert_eq!(codes(&issues), vec!["include_conflict"]);
+    m["columns"] = json!([]);
+    m["rights"] = json!({ "salle.lit@1": { "write": ["other.kit"] } });
+    let (_, issues) = resolve_project(&m, &files(&list));
+    assert_eq!(codes(&issues), vec!["include_conflict"]);
+}
+
+/// The old form (`schema` an object with `columns` or `rights`) is said, never lost in silence: `schema` is the
+/// format's version, the game's columns and rights are `columns` and `rights`.
+#[test]
+fn schema_columns_and_rights_are_said() {
+    for (key, field) in [
+        (
+            json!({ "columns": [{ "name": "game.mood@1", "type": "f64" }] }),
+            "schema.columns",
+        ),
+        (
+            json!({ "rights": { "game.mood@1": { "write": ["game.engine"] } } }),
+            "schema.rights",
+        ),
+    ] {
+        let p =
+            json!({ "id": "m", "schema": key, "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
+        let (_, issues) = resolve_project(&p, &files(&[]));
+        assert_eq!(codes(&issues), vec!["schema_columns_moved"], "{p}");
+        assert_eq!(issues[0].field, field);
+        assert!(!issues[0].is_error());
+    }
+}
+
+/// `columns` is a list of entries, each with its `name`; `rights` an object of column names to `{ read, write }`:
+/// anything else is said.
+#[test]
+fn columns_and_rights_invalid() {
+    for bad in [
+        json!({ "game.mood@1": {} }),
+        json!([{ "type": "f64" }]),
+        json!(["game.mood@1"]),
+    ] {
+        let p = json!({ "id": "m", "columns": bad, "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
+        let (_, issues) = resolve_project(&p, &files(&[]));
+        assert_eq!(codes(&issues), vec!["columns_invalid"], "{p}");
+    }
+    for bad in [
+        json!([{ "name": "game.mood@1" }]),
+        json!({ "game.mood@1": ["game.engine"] }),
+        json!({ "game.mood@1": { "write": "game.engine" } }),
+    ] {
+        let p =
+            json!({ "id": "m", "rights": bad, "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
+        let (_, issues) = resolve_project(&p, &files(&[]));
+        assert_eq!(codes(&issues), vec!["rights_invalid"], "{p}");
+    }
+}

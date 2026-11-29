@@ -90,6 +90,24 @@
   **What changes for a game already written**: a game that wrote `"schema": { "vars": [...] }` moves the list to
   `"vars": [...]` and leaves `schema` out. module-kits raises its pin (the host reads `project.vars`).
 
+- **A game declares its own columns in `columns` and narrows their rights in `rights`** (decision of Damien, 29/11,
+  option A, module-kits lot 11), on the model of `vars`: the host read `schema.columns` and `schema.rights`, which a
+  project could not write (`schema` is the version of the format) (`crates/scene-format/src/include.rs`, `project.rs`):
+  - `columns`: a list at the top of the project, in the form of `gameSchema.columns` of a `kit.api.json` (`name`,
+    `type`, `default`, `read`, `write`, `derived`, `of`...); `rights`: `{ "<column>": { "read": [...], "write": [...] } }`,
+    lists of module ids. The host only **narrows** what the column's owner allows (an intersection): `rights` never
+    grants a kit the write of another kit's column (a kit writes into another's data by commits, `write: "commit"`);
+  - both kept by the resolution and the pack (no more `field_unknown`); the `columns` of the included files are united
+    with the master's by `name`, their `rights` by column (the same entry twice is one, two different ones an
+    `include_conflict`); no renaming (a column name is not a variable of the file);
+  - new warnings: `columns_invalid` (not a list of entries with a `name`), `rights_invalid` (not an object of columns
+    to `{ read, write }` lists), `schema_columns_moved` (the old place, `schema` an object with `columns` or `rights`:
+    said, never lost in silence; nothing reads it). `schema_vars_moved` stays as it was (one code per moved block).
+
+  **What changes for a game already written**: a game that wrote `"schema": { "columns": [...], "rights": {...} }`
+  moves them to `"columns"` and `"rights"` and leaves `schema` out. module-kits raises its pin (the host reads
+  `project.columns` and `project.rights`).
+
 - **A project file accepts comments** (decision of Damien, 28/11, lot 9: a template, a game written by an AI or a person
   explains its data in place): `//` to the end of the line and `/* … */`, never a trailing comma (JSONC without its
   tolerances). One reader, `gripforge_scene_format::parse_project` (`jsontext.rs`: the comments blanked in place, so an

@@ -1,6 +1,8 @@
 //! A project resolved before anything else reads it (docs/design/banc-de-demo-gripforge.md § 5): the `.gripforge`
 //! files it includes (`includes`: `file`, `as`, `variables`, `hide`, `overrides`) merged under the master (the game's
-//! declarations of variables, `vars`, united by `path`; one of a variable of an included file renamed with it), the
+//! declarations of variables, `vars`, united by `path`; one of a variable of an included file renamed with it; the
+//! columns it adds to the entity rows, `columns`, united by `name`; its restrictions of their rights, `rights`, by
+//! column), the
 //! variables of its nodes made game variables (`<id>.<name>`), and every `{ "$var": "<path>" }` read where the format
 //! allows it (`visible`, a variable's start value, `data.scenes[].enabled`; the operands of a data hook are left as
 //! written, game.engine reads their variables when the hook runs).
@@ -178,6 +180,7 @@ fn expand(
     }
     // Each file is the master of its own expansion once: what it declares is checked there, said once.
     check_vars(&own, path, issues);
+    check_columns(&own, path, issues);
     merge_project(&mut acc, &own, true, path, issues);
     acc
 }
@@ -492,7 +495,7 @@ fn merge_project(acc: &mut Json, doc: &Json, master: bool, file: &str, issues: &
                     }
                 }
             }
-            "variables" | "bindings" => {
+            "variables" | "bindings" | "rights" => {
                 let m = acc.as_object_mut().unwrap().entry(k).or_insert(json!({}));
                 for (name, x) in v.as_object().into_iter().flatten() {
                     match m.get(name) {
@@ -518,6 +521,23 @@ fn merge_project(acc: &mut Json, doc: &Json, master: bool, file: &str, issues: &
                     match a.iter().find(|x| x.get("path") == d.get("path")) {
                         Some(old) if old == d => {}
                         Some(_) => issues.push(conflict(file, format!("the var {}", d["path"]))),
+                        None => a.push(d.clone()),
+                    }
+                }
+            }
+            "columns" => {
+                let l = acc.as_object_mut().unwrap().entry(k).or_insert(json!([]));
+                let Some(a) = l.as_array_mut() else { continue };
+                // An entry without its name is not read (`columns_invalid`, said by check_columns).
+                for d in v
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|d| d.get("name").and_then(Json::as_str).is_some())
+                {
+                    match a.iter().find(|x| x.get("name") == d.get("name")) {
+                        Some(old) if old == d => {}
+                        Some(_) => issues.push(conflict(file, format!("the column {}", d["name"]))),
                         None => a.push(d.clone()),
                     }
                 }
@@ -566,6 +586,68 @@ fn check_vars(o: &Json, file: &str, issues: &mut Vec<Issue>) {
             .in_file(file)
             .at("", "vars"),
         );
+    }
+}
+
+/// The columns the game adds to the entity rows (`columns`: a list of entries in the form of `gameSchema.columns` of a
+/// kit.api.json, each with its `name`, `columns_invalid` otherwise) and its restrictions of who reads and writes a
+/// column (`rights`: `{ "<column>": { "read": [...], "write": [...] } }`, lists of module ids, `rights_invalid`
+/// otherwise; the host only narrows what the column's owner allows, never grants). The old place (`schema.columns`,
+/// `schema.rights`, `schema` an object) is said (`schema_columns_moved`), never lost in silence: `schema` is the
+/// format's version.
+fn check_columns(o: &Json, file: &str, issues: &mut Vec<Issue>) {
+    for key in ["columns", "rights"] {
+        if o.get("schema").and_then(|s| s.get(key)).is_some() {
+            issues.push(
+                Issue::warning(
+                    "schema_columns_moved",
+                    format!("schema.{key} is not read: schema is the version of the format, the game declares its columns in columns and their rights in rights"),
+                    format!("move it to \"{key}\" at the top of the project (the same content), and leave \"schema\" out"),
+                )
+                .in_file(file)
+                .at("", &format!("schema.{key}")),
+            );
+        }
+    }
+    if let Some(v) = o.get("columns") {
+        let ok = v.as_array().is_some_and(|l| {
+            l.iter().all(|e| {
+                e.get("name")
+                    .and_then(Json::as_str)
+                    .is_some_and(|n| !n.is_empty())
+            })
+        });
+        if !ok {
+            issues.push(
+                Issue::warning(
+                    "columns_invalid",
+                    "columns is not a list of entries with a name: it is not read",
+                    "write columns as a list: [{ \"name\": \"game.mood@1\", \"type\": \"f64\", \"default\": 0 }]",
+                )
+                .in_file(file)
+                .at("", "columns"),
+            );
+        }
+    }
+    if let Some(v) = o.get("rights") {
+        let list = |x: Option<&Json>| {
+            x.is_none_or(|l| l.as_array().is_some_and(|a| a.iter().all(Json::is_string)))
+        };
+        let ok = v.as_object().is_some_and(|m| {
+            m.values()
+                .all(|r| r.is_object() && list(r.get("read")) && list(r.get("write")))
+        });
+        if !ok {
+            issues.push(
+                Issue::warning(
+                    "rights_invalid",
+                    "rights is not an object of columns to { read, write } lists of module ids: it is not read",
+                    "write rights by column: { \"game.mood@1\": { \"write\": [\"game.engine\"] } }",
+                )
+                .in_file(file)
+                .at("", "rights"),
+            );
+        }
     }
 }
 
