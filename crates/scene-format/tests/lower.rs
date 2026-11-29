@@ -955,7 +955,7 @@ fn the_bindings_of_a_model_node_left_out_for_want_of_an_asset_are_said() {
 #[test]
 fn a_derived_formula_of_a_node_that_gets_no_instance_of_its_own_is_an_error() {
     let calc = json!({ "states": { "hurt": { "derived": { "calc": "self.hp < 2" } } } });
-    let scene = json!({ "requires": ["game.engine"], "nodes": [
+    let scene = json!({ "nodes": [
         { "name": "Ghost", "type": "shape", "visible": false, "entity": calc },
         { "name": "Dummy", "type": "shape", "entity": calc, "kits": { "game.engine": { "archetype": "dummy" } } },
         { "name": "Area", "type": "trigger", "entity": calc },

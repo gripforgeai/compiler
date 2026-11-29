@@ -130,7 +130,7 @@ fn what_is_wrong_is_said_with_its_fix() {
 /// A mannequin whose derived states are computed on its own entity: `self.hp` its stored state, `self.entity` its
 /// entity (docs/regles-calculees.md).
 fn mannequin() -> Json {
-    json!({ "requires": ["game.engine"], "nodes": [
+    json!({ "nodes": [
         { "name": "Mannequin", "type": "shape", "shape": { "shape": "capsule", "radius": 0.3, "height": 1.6 },
           "entity": { "states": {
             "hp": { "default": 3 },
