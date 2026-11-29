@@ -693,10 +693,17 @@ fn columns_and_rights_are_united_across_includes_and_a_name_given_twice_is_a_con
 #[test]
 fn schema_columns_and_rights_are_said() {
     for (key, field) in [
-        (json!({ "columns": [{ "name": "game.mood@1", "type": "f64" }] }), "schema.columns"),
-        (json!({ "rights": { "game.mood@1": { "write": ["game.engine"] } } }), "schema.rights"),
+        (
+            json!({ "columns": [{ "name": "game.mood@1", "type": "f64" }] }),
+            "schema.columns",
+        ),
+        (
+            json!({ "rights": { "game.mood@1": { "write": ["game.engine"] } } }),
+            "schema.rights",
+        ),
     ] {
-        let p = json!({ "id": "m", "schema": key, "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
+        let p =
+            json!({ "id": "m", "schema": key, "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
         let (_, issues) = resolve_project(&p, &files(&[]));
         assert_eq!(codes(&issues), vec!["schema_columns_moved"], "{p}");
         assert_eq!(issues[0].field, field);
@@ -722,7 +729,8 @@ fn columns_and_rights_invalid() {
         json!({ "game.mood@1": ["game.engine"] }),
         json!({ "game.mood@1": { "write": "game.engine" } }),
     ] {
-        let p = json!({ "id": "m", "rights": bad, "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
+        let p =
+            json!({ "id": "m", "rights": bad, "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
         let (_, issues) = resolve_project(&p, &files(&[]));
         assert_eq!(codes(&issues), vec!["rights_invalid"], "{p}");
     }
