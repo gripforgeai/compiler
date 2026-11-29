@@ -16,8 +16,9 @@ use std::cell::RefCell;
 /// lists the Rust files of the game's code (crate::sources), compiled into game.main, not packed into the game; `vars`
 /// declares the game's variables as a kit's `vars[]` does (`path`, `type`, `derived`...: a derived one is left out of a
 /// save and a replay); `columns` adds the game's columns to the entity rows as a kit's `gameSchema.columns` does and
-/// `rights` narrows who reads and writes a column (crate::include::check_columns); `schema` being the version of the
-/// format (crate::include::check_vars).
+/// `rights` narrows who reads and writes a column (crate::include::check_columns); `host` gives the host its engine
+/// settings (`entity.capacity`, `phases`, `placement`, `memory`...: crate::include::HOST_SETTINGS, kept as written, the
+/// host checks them); `schema` being the version of the format (crate::include::check_vars).
 const PROJECT_KEYS: &[&str] = &[
     "$schema",
     "sources",
@@ -29,6 +30,7 @@ const PROJECT_KEYS: &[&str] = &[
     "vars",
     "columns",
     "rights",
+    "host",
     "data",
     "preset",
     "schema",

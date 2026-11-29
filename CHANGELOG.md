@@ -103,6 +103,26 @@
   **What changes for a game already written**: a game that wrote `"schema": { "vars": [...] }` moves the list to
   `"vars": [...]` and leaves `schema` out. module-kits raises its pin (the host reads `project.vars`).
 
+- **A game gives the host its engine settings in `host`** (decision of Damien, 29/11, option B, module-kits lot 12), on
+  the model of `vars` and `columns`: the host read nine settings under `schema` (`phases`, `entity.capacity`, `indexes`,
+  `wake`, `placement`, `input.actions`, `atoms`, `zone`, `memory`), which a project could not write (`schema` is the
+  version of the format) (`crates/scene-format/src/include.rs`, `project.rs`):
+  - `host`: one object at the top of the project, the settings in the very form the host reads them
+    (`{ "entity": { "capacity": 4096 }, "phases": {...}, "placement": {...}, "memory": {...}, "zone": {...},
+    "atoms": [...], "indexes": [...], "wake": {...}, "input": { "actions": 512 } }`, docs/game-schema.md of
+    module-kits); kept as written by the resolution and the pack (no more `field_unknown`), **not checked here**: the
+    host checks it (one place for its rules);
+  - the `host` of the included files is united with the master's key by key, down its objects, as `vars` and
+    `columns` are united by entry: the same value twice is one, two different values at the same place an
+    `include_conflict` (`the setting host.entity.capacity`), whatever the file, never a silent override;
+  - new warning `schema_host_moved` (the old place, `schema` an object with one of these settings, one per setting:
+    said, never lost in silence; nothing reads it), one code for the block as `schema_vars_moved` and
+    `schema_columns_moved`. `include::HOST_SETTINGS` lists the nine settings.
+
+  **What changes for a game already written**: a game that wrote `"schema": { "placement": {...}, "memory": {...} }`
+  moves them to `"host": { "placement": {...}, "memory": {...} }` and leaves `schema` out. module-kits raises its pin
+  (the host, native and web, reads `project.host` and nothing more under `schema`).
+
 - **A game declares its own columns in `columns` and narrows their rights in `rights`** (decision of Damien, 29/11,
   option A, module-kits lot 11), on the model of `vars`: the host read `schema.columns` and `schema.rights`, which a
   project could not write (`schema` is the version of the format) (`crates/scene-format/src/include.rs`, `project.rs`):

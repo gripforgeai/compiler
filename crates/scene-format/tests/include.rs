@@ -735,3 +735,95 @@ fn columns_and_rights_invalid() {
         assert_eq!(codes(&issues), vec!["rights_invalid"], "{p}");
     }
 }
+
+/// The engine settings the host reads (`host`: `entity.capacity`, `phases`, `indexes`, `wake`, `placement`,
+/// `input.actions`, `atoms`, `zone`, `memory`, in the form the host reads them, docs/game-schema.md of module-kits): kept
+/// by the resolution and the pack as written, never a `field_unknown`, never checked here (the host checks them).
+#[test]
+fn the_game_gives_the_host_its_settings_and_the_pack_keeps_them() {
+    let list = disk();
+    let mut m = master(json!({ "file": "../base/salle.gripforge", "as": "salle" }));
+    let host = json!({
+        "entity": { "capacity": 4096 },
+        "phases": { "game.mood@1": { "update": ["game.engine"] } },
+        "placement": { "core.physics": "worker" },
+        "memory": { "initialBytes": 67108864, "shared": false },
+        "zone": { "buffers": { "events": { "bytes": 65536 } } },
+        "atoms": ["game.ready"],
+        "indexes": [{ "name": "game.by_team", "column": "game.team@1" }],
+        "wake": { "core.ai": { "update": "dirty" } },
+        "input": { "actions": 512 },
+        "anything": "kept as written: the host checks"
+    });
+    m["host"] = host.clone();
+    let (r, issues) = resolve_project(&m, &files(&list));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(r["host"], host);
+    let issues = validate_project(&m, &files(&list), &Registry::base());
+    assert!(!codes(&issues).contains(&"field_unknown"), "{issues:?}");
+    let version = |_: &str| Some("0.1.0".to_string());
+    let game = pack(&m, &files(&list), &Registry::base(), &version).expect("packed");
+    assert_eq!(game["project"]["host"], host);
+    assert_eq!(game["project"]["schema"], json!("gripforge.gameproject/1"));
+}
+
+/// The `host` of an included file is united with the master's key by key, down its objects, as `vars` and `columns`
+/// are united by entry: the same value twice is one, two different values at the same place an `include_conflict`
+/// (the master does not silently erase what a room it includes needs, nor the other way round).
+#[test]
+fn host_is_united_across_includes_and_a_setting_given_twice_is_a_conflict() {
+    let mut list = disk();
+    list[0].1["host"] = json!({
+        "entity": { "capacity": 2048 },
+        "placement": { "core.physics": "worker" },
+        "atoms": ["salle.lit"]
+    });
+    let mut m = master(json!({ "file": "../base/salle.gripforge", "as": "salle" }));
+    m["host"] = json!({
+        "entity": { "capacity": 2048 },
+        "placement": { "core.ai": "main" },
+        "input": { "actions": 512 }
+    });
+    let (r, issues) = resolve_project(&m, &files(&list));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(
+        r["host"],
+        json!({
+            "entity": { "capacity": 2048 },
+            "placement": { "core.physics": "worker", "core.ai": "main" },
+            "atoms": ["salle.lit"],
+            "input": { "actions": 512 }
+        })
+    );
+    m["host"] = json!({ "entity": { "capacity": 8192 } });
+    let (_, issues) = resolve_project(&m, &files(&list));
+    assert_eq!(codes(&issues), vec!["include_conflict"]);
+    m["host"] = json!({ "atoms": ["game.ready"] });
+    let (_, issues) = resolve_project(&m, &files(&list));
+    assert_eq!(codes(&issues), vec!["include_conflict"]);
+}
+
+/// The old form (`schema` an object with an engine setting) is said for each setting, never lost in silence: `schema`
+/// is the format's version, the host's settings are `host`.
+#[test]
+fn schema_host_settings_are_said() {
+    for key in [
+        "phases",
+        "entity",
+        "indexes",
+        "wake",
+        "placement",
+        "input",
+        "atoms",
+        "zone",
+        "memory",
+    ] {
+        let mut schema = serde_json::Map::new();
+        schema.insert(key.to_string(), json!({}));
+        let p = json!({ "id": "m", "schema": schema, "data": { "scenes": [{ "id": "s", "nodes": [] }] } });
+        let (_, issues) = resolve_project(&p, &files(&[]));
+        assert_eq!(codes(&issues), vec!["schema_host_moved"], "{p}");
+        assert_eq!(issues[0].field, format!("schema.{key}"));
+        assert!(!issues[0].is_error());
+    }
+}

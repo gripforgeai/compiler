@@ -2,7 +2,7 @@
 //! files it includes (`includes`: `file`, `as`, `variables`, `hide`, `overrides`) merged under the master (the game's
 //! declarations of variables, `vars`, united by `path`; one of a variable of an included file renamed with it; the
 //! columns it adds to the entity rows, `columns`, united by `name`; its restrictions of their rights, `rights`, by
-//! column), the
+//! column; the settings it gives the host, `host`, united down their objects), the
 //! variables of its nodes made game variables (`<id>.<name>`), and every `{ "$var": "<path>" }` read where the format
 //! allows it (`visible`, a variable's start value, `data.scenes[].enabled`; the operands of a data hook are left as
 //! written, game.engine reads their variables when the hook runs).
@@ -181,6 +181,7 @@ fn expand(
     // Each file is the master of its own expansion once: what it declares is checked there, said once.
     check_vars(&own, path, issues);
     check_columns(&own, path, issues);
+    check_host(&own, path, issues);
     merge_project(&mut acc, &own, true, path, issues);
     acc
 }
@@ -542,6 +543,11 @@ fn merge_project(acc: &mut Json, doc: &Json, master: bool, file: &str, issues: &
                     }
                 }
             }
+            // The host's settings: united down their objects, as `vars` and `columns` by entry (never checked here).
+            "host" => match acc.get_mut(k) {
+                Some(h) => unite(h, v, "host", file, issues),
+                None => acc[k] = v.clone(),
+            },
             "data" => merge_data(acc, v, master, file, issues),
             _ if master || acc.get(k).is_none() => {
                 acc[k] = v.clone();
@@ -549,6 +555,56 @@ fn merge_project(acc: &mut Json, doc: &Json, master: bool, file: &str, issues: &
             _ if MASTER_KEYS.contains(&k.as_str()) => {}
             _ if acc.get(k) != Some(v) => issues.push(conflict(file, format!("the key {k}"))),
             _ => {}
+        }
+    }
+}
+
+/// `v` united into `acc` key by key down their objects (`host`): the same value twice is one, two different values at
+/// the same place an `include_conflict` (`at`, the place, said), whatever the file (no master over: as `vars`).
+fn unite(acc: &mut Json, v: &Json, at: &str, file: &str, issues: &mut Vec<Issue>) {
+    match (acc, v) {
+        (Json::Object(a), Json::Object(b)) => {
+            for (k, x) in b {
+                match a.get_mut(k) {
+                    Some(old) => unite(old, x, &format!("{at}.{k}"), file, issues),
+                    None => {
+                        a.insert(k.clone(), x.clone());
+                    }
+                }
+            }
+        }
+        (old, x) if old != x => issues.push(conflict(file, format!("the setting {at}"))),
+        _ => {}
+    }
+}
+
+/// The engine settings the host reads (`host`, docs/game-schema.md of module-kits), in the form it reads them; the old
+/// place (`schema.<setting>`, `schema` an object) is said (`schema_host_moved`, one code for the block, as
+/// `schema_vars_moved` and `schema_columns_moved`), never lost in silence: `schema` is the format's version. `host`
+/// itself is not checked here: the host checks it.
+pub const HOST_SETTINGS: &[&str] = &[
+    "phases",
+    "entity",
+    "indexes",
+    "wake",
+    "placement",
+    "input",
+    "atoms",
+    "zone",
+    "memory",
+];
+fn check_host(o: &Json, file: &str, issues: &mut Vec<Issue>) {
+    for key in HOST_SETTINGS {
+        if o.get("schema").and_then(|s| s.get(key)).is_some() {
+            issues.push(
+                Issue::warning(
+                    "schema_host_moved",
+                    format!("schema.{key} is not read: schema is the version of the format, the game gives the host its settings in host"),
+                    format!("move it to \"host\": {{ \"{key}\": ... }} at the top of the project (the same content), and leave \"schema\" out"),
+                )
+                .in_file(file)
+                .at("", &format!("schema.{key}")),
+            );
         }
     }
 }
