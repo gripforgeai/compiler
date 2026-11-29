@@ -1,4 +1,5 @@
-//! gripforge-scene-format: the format of a GripForge project (`<name>.gripforge`) and of the scenes it holds, JSON,
+//! gripforge-scene-format: the format of a GripForge project (`<name>.gripforge`) and of the scenes it holds, JSON
+//! with comments ([`parse_project`], the one reader of these texts: `// …`, `/* … */`, no trailing comma),
 //! owned by the game (no technical version in them): read with tolerance, checked by a validator whose
 //! every issue says what to fix, lowered into the documents game.engine already compiles. The conception is in
 //! docs/dev-builder.md; the guide for whoever writes a project (a person or an AI) is docs/ecrire-un-projet.md.
@@ -55,4 +56,5 @@ pub mod verbs;
 pub mod writeback;
 
 pub use issue::{Issue, Level};
+pub use jsontext::parse_project;
 pub use registry::Registry;

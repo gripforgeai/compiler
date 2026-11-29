@@ -86,17 +86,34 @@ pub fn absolute(p: &Path) -> PathBuf {
     }
 }
 
-/// A JSON file, or a build error that says where it is not JSON (line and column).
+/// A JSON file (a kit's kit.api.json), or a build error that says where it is not JSON (line and column).
 pub fn read_json(file: &Path, code: &str) -> Result<Json, BuildError> {
-    let text = std::fs::read_to_string(file).map_err(|e| {
+    parsed(file, code, serde_json::from_str(&read_text(file, code)?))
+}
+
+/// A project file, a file it includes or a scene file it names: JSON with comments, read by the format's one reader
+/// (`gripforge_scene_format::parse_project`), or a build error that says where it is not (line and column).
+pub fn read_project(file: &Path, code: &str) -> Result<Json, BuildError> {
+    parsed(
+        file,
+        code,
+        gripforge_scene_format::parse_project(&read_text(file, code)?),
+    )
+}
+
+fn read_text(file: &Path, code: &str) -> Result<String, BuildError> {
+    std::fs::read_to_string(file).map_err(|e| {
         BuildError::new(
             code,
             Some(file),
             format!("{} cannot be read: {e}", file.display()),
             "check the path and its rights",
         )
-    })?;
-    serde_json::from_str(&text).map_err(|e| {
+    })
+}
+
+fn parsed(file: &Path, code: &str, r: serde_json::Result<Json>) -> Result<Json, BuildError> {
+    r.map_err(|e| {
         BuildError::new(
             code,
             Some(file),
@@ -106,7 +123,7 @@ pub fn read_json(file: &Path, code: &str) -> Result<Json, BuildError> {
                 e.line(),
                 e.column()
             ),
-            "fix the JSON syntax (commas, quotes, brackets) at that place",
+            "fix the JSON syntax (commas, quotes, brackets; comments are // or /* */, no comma after the last item) at that place",
         )
     })
 }
@@ -114,7 +131,8 @@ pub fn read_json(file: &Path, code: &str) -> Result<Json, BuildError> {
 /// The files the resolution of the project asks for (its `includes`, at any depth), read beside it: the resolution of
 /// core/scene-format (`include::resolve_with_files`) called again with the files it says `missing`, until it asks for
 /// nothing new, as the development mode calls it (devGame, core/gateway-web/dev-project.mjs `resolveProject` of the
-/// kits repository). A file that is not there is left out: the resolution says `include_missing` with the entry.
+/// kits repository). A path from a root alias (`#tests/…`) is read from the root (`path::on_disk`). A file that is not
+/// there is left out: the resolution says `include_missing` with the entry.
 pub fn included_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, BuildError> {
     let mut files = Map::new();
     let mut tried = std::collections::BTreeSet::new();
@@ -132,9 +150,10 @@ pub fn included_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, B
             return Ok(files);
         }
         for m in ask {
-            let file = dir.join(&m);
+            // A root alias (#tests/…) from the root of the repository or project, as every reader of a disk.
+            let file = gripforge_scene_format::path::on_disk(dir, &m);
             if file.exists() {
-                files.insert(m.clone(), read_json(&file, "file_not_json")?);
+                files.insert(m.clone(), read_project(&file, "file_not_json")?);
             }
             tried.insert(m);
         }
@@ -179,11 +198,11 @@ pub fn scene_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, Buil
         if files.contains_key(&path) || carried.contains_key(&path) {
             continue;
         }
-        let file = dir.join(&path);
+        let file = gripforge_scene_format::path::on_disk(dir, &path);
         if !file.exists() {
             continue; // the core says scene_file_missing, with the node that names it
         }
-        let v = read_json(&file, "file_not_json")?;
+        let v = read_project(&file, "file_not_json")?;
         walk(&v, &mut todo);
         files.insert(path, v);
     }
