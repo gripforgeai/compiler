@@ -15,7 +15,7 @@ use crate::issue::{has_errors, Issue};
 use crate::math::Transform;
 use crate::place::{
     camera_look, camera_params, kits_of, light_params, name_of, node_kind, ordered,
-    resolve_section, wanted, Wanted,
+    resolve_section, wanted, Wanted, CAMERA_KIT, LIGHT_KIT,
 };
 use crate::project::validate_project;
 use crate::registry::{Element, Field, Registry};
@@ -113,7 +113,12 @@ pub fn code(
     // its `$var`), as the validator above and the pack read it; the issues of the resolution are already in `issues`.
     let (resolved, _) = crate::include::resolve_project(project, files);
     let project = &resolved;
-    let kits: Vec<String> = installed(project).into_iter().map(|(id, _)| id).collect();
+    // The kits the game loads: installed and not disabled (`enabled: false`), as dev.builder counts them
+    // (`expand::installed_of`): nothing is posed through a disabled kit.
+    let kits: Vec<String> = crate::expand::installed_of(project)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
     let mut reg = reg.clone();
     reg.sections.retain(|k, _| kits.contains(k));
     let opt = Options::of(project);
@@ -274,7 +279,7 @@ impl Writer<'_> {
     fn lights_and_cameras(&mut self, tree: &Tree, s: &mut String, uses: &mut Vec<String>) {
         for n in tree.nodes.iter().filter(|n| n.visible) {
             match n.ty.as_str() {
-                "light" if self.opt.lights && self.installed("core.light") => {
+                "light" if self.opt.lights && self.installed(LIGHT_KIT) => {
                     uses.push("core_light".into());
                     let (kind, params) = light_params(n);
                     let _ = writeln!(s, "    // {} (light): core.light adopts the game's own node at this path, else makes one.", n.path);
@@ -286,7 +291,7 @@ impl Writer<'_> {
                         n.path
                     );
                 }
-                "camera" if self.opt.cameras && self.installed("core.camera") => {
+                "camera" if self.opt.cameras && self.installed(CAMERA_KIT) => {
                     uses.push("core_camera".into());
                     let (at, look) = camera_look(n, self.opt.look_ahead);
                     let (fov, current) = camera_params(n);

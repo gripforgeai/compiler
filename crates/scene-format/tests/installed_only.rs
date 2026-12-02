@@ -148,11 +148,17 @@ fn a_section_is_checked_against_installed_not_a_requires_of_the_file() {
         Some(&without),
     );
     let codes: Vec<&str> = issues.iter().map(|i| i.code).collect();
-    assert_eq!(codes, ["section_not_installed"], "{issues:?}");
+    // One code for a section no kit reads, the one dev.builder says (`place::unread`, decision of Damien 02/12):
+    // `section_not_installed` is retired.
+    assert_eq!(codes, ["section_not_read"], "{issues:?}");
     assert!(!issues[0].is_error());
     assert_eq!(
         (issues[0].node.as_str(), issues[0].field.as_str()),
         ("Crate", "kits.core.physics")
     );
-    assert!(issues[0].fix.contains("installed"), "{}", issues[0].fix);
+    assert!(
+        issues[0].fix.contains("install core.physics"),
+        "{}",
+        issues[0].fix
+    );
 }
