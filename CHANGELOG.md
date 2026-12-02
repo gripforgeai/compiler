@@ -2,25 +2,30 @@
 
 ## [Unreleased] (0.1.2)
 
-- **`gripforge-build --check` says what dev.builder says when it reads a project** (decision of Damien 02/12: the
-  compiler aligned with dev.builder function by function, « on ne peut pas garder cet écart »): the rules dev.builder
-  kept in its own code move into `crates/scene-format/src/place.rs`, where both readers call them (module-kits, the
-  twin PR, drops its copy): `place::not_placed` (`light_not_placed`, `camera_not_placed`, `sound_not_placed`,
-  `hud_not_placed`: a node only read and shown, because the kit that places its type is not installed, dev.builder's
-  config turns its placing off, or no kit places that type yet; `placer_of`, `LIGHT_KIT`, `CAMERA_KIT`) and
-  `place::unread` (`section_not_read`: a section whose kit exposes no element to scenes; in a build, the installed
-  kits' kit.api.json). Same code, level, message and place as dev.builder. **What changes for a project already
-  written**: `light_not_placed`, `camera_not_placed` and `section_not_read` are promoted like the others (the first two
-  leave `core::LENIENT`): a project with a light node and no `core.light` installed, or a section of a kit that is not
-  installed, now fails `--check` and the build (`--lenient` keeps them warnings); install the kit or remove the node.
-  `sound_not_placed` and `hud_not_placed` stay warnings (`LENIENT`): no kit places these types yet, nothing to fix. The check reads the scenes with the node types and the sections of the kits the project
-  **installs** (the kits a game loads, what dev.builder reads them with), no longer with every kit of the catalog: a
-  node of a type only an absent kit declares (a `collision` without `core.physics`) is `node_type_unknown` and its key
-  `field_unknown`, as in the development mode (`--resolve` keeps the whole catalog, for the parity of the resolution).
-  The generated code poses nothing through a kit installed with `enabled: false` (a light through a disabled
-  `core.light`, an element of a disabled kit's section), as dev.builder, which does not count such a kit
-  (`expand::installed_of`); it posed them before. The parity test of module-kits (`tools/parity/parity.mjs --compiler`) fails as soon as a
-  diagnostic of dev.builder is missing from `--check`.
+- **`gripforge-build --check` says what dev.builder says when it reads a project** (decision of Damien 02/12: no gap
+  between the compiler and dev.builder).
+  - The rules dev.builder kept in its own code move into `crates/scene-format/src/place.rs`. Both readers call them.
+    module-kits drops its copy (the twin PR).
+  - `place::not_placed` says `light_not_placed`, `camera_not_placed`, `sound_not_placed` and `hud_not_placed`: a node
+    that is only read and shown. The kit that places its type is not installed, dev.builder's config turns its placing
+    off, or no kit places that type yet. With it: `placer_of`, `LIGHT_KIT`, `CAMERA_KIT`.
+  - `place::unread` says `section_not_read`: a section whose kit exposes no element to scenes. In a build, these are
+    the installed kits' kit.api.json.
+  - Same code, level, message and place as dev.builder.
+  - The check reads the scenes with the node types and sections of the kits the project **installs**, as dev.builder
+    does. A node of a type only an absent kit declares (a `collision` without `core.physics`) is `node_type_unknown`.
+    `--resolve` keeps the whole catalog, for the parity of the resolution.
+  - The generated code poses nothing through a kit installed with `enabled: false`, as dev.builder
+    (`expand::installed_of`). It posed them before.
+  - module-kits runs dev.builder on each of its projects and fails when one of its diagnostics is missing from
+    `--check` (`kits/dev_builder/tests/diagnostics.rs`).
+
+  **What changes for a project already written**:
+  - `light_not_placed`, `camera_not_placed` and `section_not_read` are promoted like the other warnings. The first two
+    leave `core::LENIENT`.
+  - A light node without `core.light`, a camera node without `core.camera`, or a section of a kit that is not installed
+    now fails `--check` and the build. Install the kit or remove the node. `--lenient` keeps them warnings.
+  - `sound_not_placed` and `hud_not_placed` stay warnings (`LENIENT`): no kit places these types yet.
 
 - **`gripforge-build` checks the kits the project installs against what they need, with the function of the start**
   (decision of Damien 29/11, module-kits lot 11): `--check` and the build call `kits::check_required`
