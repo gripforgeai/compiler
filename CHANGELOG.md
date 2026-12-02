@@ -2,6 +2,31 @@
 
 ## [Unreleased] (0.1.2)
 
+- **`gripforge-build --check` says what dev.builder says when it reads a project** (decision of Damien 02/12: no gap
+  between the compiler and dev.builder).
+  - The rules dev.builder kept in its own code move into `crates/scene-format/src/place.rs`. Both readers call them.
+    module-kits drops its copy (the twin PR).
+  - `place::not_placed` says `light_not_placed`, `camera_not_placed`, `sound_not_placed` and `hud_not_placed`: a node
+    that is only read and shown. The kit that places its type is not installed, dev.builder's config turns its placing
+    off, or no kit places that type yet. With it: `placer_of`, `LIGHT_KIT`, `CAMERA_KIT`.
+  - `place::unread` says `section_not_read`: a section whose kit exposes no element to scenes. In a build, these are
+    the installed kits' kit.api.json.
+  - Same code, level, message and place as dev.builder.
+  - The check reads the scenes with the node types and sections of the kits the project **installs**, as dev.builder
+    does. A node of a type only an absent kit declares (a `collision` without `core.physics`) is `node_type_unknown`.
+    `--resolve` keeps the whole catalog, for the parity of the resolution.
+  - The generated code poses nothing through a kit installed with `enabled: false`, as dev.builder
+    (`expand::installed_of`). It posed them before.
+  - module-kits runs dev.builder on each of its projects and fails when one of its diagnostics is missing from
+    `--check` (`kits/dev_builder/tests/diagnostics.rs`).
+
+  **What changes for a project already written**:
+  - `light_not_placed`, `camera_not_placed` and `section_not_read` are promoted like the other warnings. The first two
+    leave `core::LENIENT`.
+  - A light node without `core.light`, a camera node without `core.camera`, or a section of a kit that is not installed
+    now fails `--check` and the build. Install the kit or remove the node. `--lenient` keeps them warnings.
+  - `sound_not_placed` and `hud_not_placed` stay warnings (`LENIENT`): no kit places these types yet.
+
 - **`gripforge-build` checks the kits the project installs against what they need, with the function of the start**
   (decision of Damien 29/11, module-kits lot 11): `--check` and the build call `kits::check_required`
   (`crates/scene-format/src/kits.rs`), the one copy the gateways, the page's wasm and dev.builder call when a game
