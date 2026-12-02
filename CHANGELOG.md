@@ -2,6 +2,14 @@
 
 ## [Unreleased] (0.1.2)
 
+- **The asset themes of core.webui are found like a slot's asset** (module-kits#2623, decision of Damien 02/12: two
+  embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's
+  config that names an asset without `file` get the project's folder of that asset (`.build/hud/<id>/`, then `hud/<id>/`
+  beside the declaring file), written in `themes` as `{ asset, file }` (`file` relative to `game.json`; listed in
+  `artifacts.ownHud` with the key `theme:<id>`). The same reading as dev.builder (`themeSlotsOf`, `projectHudFiles` of
+  `kits/dev_builder/present/web/dev-hud.mjs`): `src/hud.rs` `theme_slots_of`, `own_hud_files`. Nothing changes for a
+  project without asset themes.
+
 - **`gripforge-build` checks the kits the project installs against what they need, with the function of the start**
   (decision of Damien 29/11, module-kits lot 11): `--check` and the build call `kits::check_required`
   (`crates/scene-format/src/kits.rs`), the one copy the gateways, the page's wasm and dev.builder call when a game
