@@ -166,12 +166,24 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
         .unwrap_or_default();
     let lenient = req.get("lenient") == Some(&Json::Bool(true));
     let kits = kits_of(req);
-    let reg = registry(&kits);
     let read = |p: &str| files.get(p).cloned();
     // The validator resolves the project itself (its issues come with its own); the build's own rules read the
     // project resolved, as the pack and the generator do (core/scene-format crate::include).
     let written = project;
     let project = gripforge_scene_format::include::resolve_project(&written, &read).0;
+    // The node types and the sections of the kits the project installs, and only those: the kits a game loads, what
+    // dev.builder reads a scene with (game.engine's `nodeTypes`, the elements the kits expose). A node of a type only
+    // an absent kit declares is unknown here as there (`node_type_unknown`), never resolved by a kit the game lacks.
+    let installed = installed_of(&project);
+    let loaded: Vec<Json> = kits
+        .iter()
+        .filter(|a| {
+            let id = a.get("id").and_then(Json::as_str);
+            installed.iter().any(|(k, _)| Some(k.as_str()) == id)
+        })
+        .cloned()
+        .collect();
+    let reg = registry(&loaded);
     let scenes = scene_list(&project);
     let by_file: Map<String, Json> = scenes
         .iter()
@@ -190,12 +202,7 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
     // What dev.builder says when it reads the project and that the validator does not (gripforge-scene-format `place`,
     // the one rule for both): the nodes only read and shown (`light_not_placed`, ...), the sections no kit reads
     // (`section_not_read`: the kits that expose elements to scenes are, in a build, the installed kits' kit.api.json).
-    let installed = installed_of(&project);
     let opt = Options::of(&project);
-    let mut exposed = reg.clone();
-    exposed
-        .sections
-        .retain(|k, _| installed.iter().any(|(id, _)| id == k));
     let carried = gripforge_scene_format::build::carried(&project);
     let scene_file = |p: &str| carried.get(p).cloned().or_else(|| files.get(p).cloned());
     for s in project
@@ -209,7 +216,7 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
         };
         for i in place::not_placed(&tree, &installed, &opt)
             .into_iter()
-            .chain(place::unread(&exposed, &tree, &file, DEV_READER))
+            .chain(place::unread(&reg, &tree, &file, DEV_READER))
         {
             let promoted = !lenient && i.level == Level::Warning && !LENIENT.contains(&i.code);
             out.push(located(&i, &by_file, promoted));
