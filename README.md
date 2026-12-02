@@ -252,7 +252,7 @@ kept as written, never read, never an error.
 | `source_missing`, `source_outside`, `source_duplicate`, `source_not_rust`, `sources_invalid`, `source_name_invalid`, `source_unreadable`, `source_mod_undeclared` | a file of `sources` that cannot be a module of game.main ([the table](docs/sources.md#errors)) |
 | `sources_module_missing`, `sources_module_ambiguous` | no source declares the module of the game (`pub struct X;` + `impl KitModule for X`), or several |
 | `source_undeclared` (warning) | a `.rs` beside the project that `sources` does not list: not compiled |
-| the codes of the project format | `section_field_unknown`, `prop_invalid`, `prop_out_of_range`, `scene_unknown`, `scene_file_missing`, `scene_cycle`, `scene_empty`, `section_not_installed`, `requires_unused`, `kit_required`, `kit_compiler`, `name_duplicate`, `node_type_unknown`… |
+| the codes of the project format | `section_field_unknown`, `prop_invalid`, `prop_out_of_range`, `scene_unknown`, `scene_file_missing`, `scene_cycle`, `scene_empty`, `section_not_read`, `requires_unused`, `kit_required`, `kit_compiler`, `name_duplicate`, `node_type_unknown`… |
 
 ## Develop
 
