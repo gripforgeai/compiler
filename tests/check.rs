@@ -468,3 +468,29 @@ fn a_section_no_installed_kit_reads_is_said_as_dev_builder_says_it() {
         "{a}"
     );
 }
+
+/// A node of a type that only a kit the project does not install declares is unknown to the check, as it is to
+/// dev.builder (the node types of the loaded kits only): `node_type_unknown`, never resolved by an absent kit.
+#[test]
+fn a_node_type_only_an_absent_kit_declares_is_unknown_as_in_the_development_mode() {
+    let mut kits = kits();
+    let light = kits.iter_mut().find(|k| k["id"] == "core.light").unwrap();
+    light["expose"].as_array_mut().unwrap().push(json!({
+        "id": "core.light.glow", "for": ["scene"], "label": "Glow", "at": "node", "nodeType": "glow",
+        "description": "A glow of the test.", "props": {}, "create": "core.light.adopt"
+    }));
+    let mut p = room();
+    scene(&mut p, "level")["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "name": "Halo", "type": "glow" }));
+    let with = |p: &Json| {
+        run(&json!({ "op": "check", "project": p, "files": {}, "kits": kits, "lenient": true }))
+    };
+    assert!(with_code(&with(&p), "node_type_unknown").is_empty());
+    uninstall(&mut p, "core.light");
+    let a = with(&p);
+    let unknown = with_code(&a, "node_type_unknown");
+    assert_eq!(unknown.len(), 1, "{a}");
+    assert_eq!(unknown[0].2, "Halo", "{a}");
+}
