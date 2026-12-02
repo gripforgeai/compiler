@@ -354,36 +354,28 @@ fn not_placed_one(
     off: bool,
     has: impl Fn(&str) -> bool,
 ) -> Option<Issue> {
-    match kit {
-        None => Some(Issue::warning(
-            if ty == "sound" {
-                "sound_not_placed"
-            } else {
-                "hud_not_placed"
-            },
+    let code = match ty {
+        "sound" => "sound_not_placed",
+        "hud" => "hud_not_placed",
+        "light" => "light_not_placed",
+        _ => "camera_not_placed",
+    };
+    let (message, fix) = match kit {
+        None => (
             format!("no kit places {ty} nodes yet: the node is read and shown (dev.builder.tree), not played"),
-            "keep it: it will be placed when the kit that owns this type is installed",
-        )),
-        Some(_) if off => Some(Issue::warning(
-            if ty == "light" {
-                "light_not_placed"
-            } else {
-                "camera_not_placed"
-            },
+            "keep it: it will be placed when the kit that owns this type is installed".to_string(),
+        ),
+        Some(_) if off => (
             format!("the config of dev.builder turns the placing of {ty} nodes off: the node is only read"),
             format!("set dev.builder's config {ty}s to true, or remove the node"),
-        )),
-        Some(k) if !has(k) => Some(Issue::warning(
-            if ty == "light" {
-                "light_not_placed"
-            } else {
-                "camera_not_placed"
-            },
+        ),
+        Some(k) if !has(k) => (
             format!("{k} is not installed: this {ty} node is read and shown, not placed"),
             format!("install {k} in the project (installed list)"),
-        )),
-        Some(_) => None,
-    }
+        ),
+        Some(_) => return None,
+    };
+    Some(Issue::warning(code, message, fix))
 }
 
 /// The sections of a resolved scene that no kit reads (a warning each, `section_not_read`): their kit is not among
