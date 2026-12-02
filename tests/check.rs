@@ -503,3 +503,34 @@ fn a_node_type_only_an_absent_kit_declares_is_unknown_as_in_the_development_mode
     assert_eq!(unknown.len(), 1, "{a}");
     assert_eq!(unknown[0].2, "Halo", "{a}");
 }
+
+/// A kit installed with `enabled: false` is not loaded: dev.builder places nothing through it (`expand::installed_of`).
+/// The generated code does the same: no light is posed through a disabled core.light, no camera through a disabled
+/// core.camera, no element of a disabled kit's section (`code::code`).
+#[test]
+fn the_generated_code_poses_nothing_through_a_disabled_kit_as_dev_builder() {
+    let disable = |p: &mut Json, kit: &str| {
+        let k = p["installed"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|k| k["id"] == kit)
+            .unwrap();
+        k["enabled"] = json!(false);
+    };
+    let level = |p: &Json| {
+        let a = run(
+            &json!({ "op": "code", "project": p, "files": {}, "kits": kits(), "lenient": true }),
+        );
+        assert_eq!(a["ok"], true, "{a}");
+        a["files"][2]["text"].as_str().unwrap().to_string()
+    };
+    let on = level(&room());
+    assert!(on.contains("core_light::adopt") && on.contains("core_camera::adopt"));
+    let mut p = room();
+    disable(&mut p, "core.light");
+    disable(&mut p, "core.camera");
+    let off = level(&p);
+    assert!(!off.contains("core_light::"), "{off}");
+    assert!(!off.contains("core_camera::"), "{off}");
+}
