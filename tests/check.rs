@@ -343,3 +343,128 @@ fn a_published_kit_with_a_minimum_compiler_refuses_a_dev_compiler() {
     assert_eq!(i["level"], "error");
     assert!(i["message"].as_str().unwrap().contains("core.light"), "{i}");
 }
+
+/// The issues of a check with one code, as (level, scene, node, field, promoted).
+fn with_code(a: &Json, code: &str) -> Vec<(String, String, String, String, bool)> {
+    a["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["code"] == code)
+        .map(|i| {
+            let s = |k: &str| i[k].as_str().unwrap_or("").to_string();
+            (
+                s("level"),
+                s("scene"),
+                s("node"),
+                s("field"),
+                i["promoted"] == true,
+            )
+        })
+        .collect()
+}
+
+fn uninstall(p: &mut Json, kit: &str) {
+    p["installed"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|k| k["id"] != kit);
+}
+
+/// A node that dev.builder only reads and shows, because the kit that places its type is not installed, is said by the
+/// check with dev.builder's code (`light_not_placed`, `camera_not_placed`: gripforge-scene-format `place::not_placed`,
+/// the one rule), at the node, and promoted like every warning of the strict check; `lenient` keeps it a warning.
+#[test]
+fn a_light_or_a_camera_no_installed_kit_places_is_said_as_dev_builder_says_it() {
+    let mut p = room();
+    uninstall(&mut p, "core.light");
+    uninstall(&mut p, "core.camera");
+    let a = check(p.clone());
+    assert_eq!(a["ok"], false, "{a}");
+    let at = |s: &str, n: &str| {
+        (
+            "error".to_string(),
+            s.to_string(),
+            n.to_string(),
+            String::new(),
+            true,
+        )
+    };
+    // The lamp of the shelf, a sub-scene of the level, is said in its own file (scenes/shelf.gfscene).
+    assert_eq!(
+        with_code(&a, "light_not_placed"),
+        [at("menu", "Key"), at("level", "Sun"), at("", "Shelf/Lamp")],
+        "{a}"
+    );
+    assert_eq!(
+        with_code(&a, "camera_not_placed"),
+        [at("menu", "Eye"), at("level", "View")],
+        "{a}"
+    );
+    let i = a["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["code"] == "light_not_placed")
+        .unwrap();
+    assert_eq!(
+        i["message"],
+        "core.light is not installed: this light node is read and shown, not placed"
+    );
+    assert_eq!(
+        i["fix"],
+        "install core.light in the project (installed list)"
+    );
+    let a =
+        run(&json!({ "op": "check", "project": p, "files": {}, "kits": kits(), "lenient": true }));
+    let light = with_code(&a, "light_not_placed");
+    assert_eq!(light.len(), 3, "{a}");
+    assert!(light.iter().all(|l| l.0 == "warning" && !l.4), "{a}");
+}
+
+/// dev.builder's config that turns the placing of the light nodes off: the light is only read, said the same way.
+#[test]
+fn a_light_whose_placing_dev_builder_turns_off_is_said() {
+    let mut p = room();
+    let dev = p["installed"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|k| k["id"] == "dev.builder")
+        .unwrap();
+    dev["config"] = json!({ "lights": false });
+    let a = check(p);
+    assert_eq!(with_code(&a, "light_not_placed").len(), 3, "{a}");
+    assert!(with_code(&a, "camera_not_placed").is_empty(), "{a}");
+}
+
+/// A sound or a hud node: no kit places these types yet, said at each node (`sound_not_placed`, `hud_not_placed`).
+#[test]
+fn a_sound_or_a_hud_node_is_said_not_placed() {
+    let mut p = room();
+    let nodes = scene(&mut p, "level")["nodes"].as_array_mut().unwrap();
+    nodes.push(json!({ "name": "Music", "type": "sound" }));
+    nodes.push(json!({ "name": "Panel", "type": "hud" }));
+    let a = check(p);
+    assert_eq!(with_code(&a, "sound_not_placed").len(), 1, "{a}");
+    assert_eq!(with_code(&a, "hud_not_placed").len(), 1, "{a}");
+    assert_eq!(with_code(&a, "sound_not_placed")[0].2, "Music");
+}
+
+/// A section of a kit that exposes no element to scenes, because it is not installed, is said with dev.builder's code
+/// (`section_not_read`, gripforge-scene-format `place::unread`) beside the validator's `section_not_installed`.
+#[test]
+fn a_section_no_installed_kit_reads_is_said_as_dev_builder_says_it() {
+    let mut p = room();
+    uninstall(&mut p, "core.light");
+    let a = check(p);
+    let unread = with_code(&a, "section_not_read");
+    assert!(
+        unread.iter().any(|(l, s, n, f, promoted)| l == "error"
+            && s == "level"
+            && n.is_empty()
+            && f == "kits.core.light"
+            && *promoted),
+        "{a}"
+    );
+}
