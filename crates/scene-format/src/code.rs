@@ -15,7 +15,7 @@ use crate::issue::{has_errors, Issue};
 use crate::math::Transform;
 use crate::place::{
     camera_look, camera_params, kits_of, light_params, name_of, node_kind, ordered,
-    resolve_section, wanted, Wanted,
+    resolve_section, wanted, Wanted, CAMERA_KIT, LIGHT_KIT,
 };
 use crate::project::validate_project;
 use crate::registry::{Element, Field, Registry};
@@ -274,7 +274,7 @@ impl Writer<'_> {
     fn lights_and_cameras(&mut self, tree: &Tree, s: &mut String, uses: &mut Vec<String>) {
         for n in tree.nodes.iter().filter(|n| n.visible) {
             match n.ty.as_str() {
-                "light" if self.opt.lights && self.installed("core.light") => {
+                "light" if self.opt.lights && self.installed(LIGHT_KIT) => {
                     uses.push("core_light".into());
                     let (kind, params) = light_params(n);
                     let _ = writeln!(s, "    // {} (light): core.light adopts the game's own node at this path, else makes one.", n.path);
@@ -286,7 +286,7 @@ impl Writer<'_> {
                         n.path
                     );
                 }
-                "camera" if self.opt.cameras && self.installed("core.camera") => {
+                "camera" if self.opt.cameras && self.installed(CAMERA_KIT) => {
                     uses.push("core_camera".into());
                     let (at, look) = camera_look(n, self.opt.look_ahead);
                     let (fov, current) = camera_params(n);

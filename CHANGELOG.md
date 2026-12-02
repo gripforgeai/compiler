@@ -2,6 +2,20 @@
 
 ## [Unreleased] (0.1.2)
 
+- **`gripforge-build --check` says what dev.builder says when it reads a project** (decision of Damien 02/12: the
+  compiler aligned with dev.builder function by function, « on ne peut pas garder cet écart »): the rules dev.builder
+  kept in its own code move into `crates/scene-format/src/place.rs`, where both readers call them (module-kits, the
+  twin PR, drops its copy): `place::not_placed` (`light_not_placed`, `camera_not_placed`, `sound_not_placed`,
+  `hud_not_placed`: a node only read and shown, because the kit that places its type is not installed, dev.builder's
+  config turns its placing off, or no kit places that type yet; `placer_of`, `LIGHT_KIT`, `CAMERA_KIT`) and
+  `place::unread` (`section_not_read`: a section whose kit exposes no element to scenes; in a build, the installed
+  kits' kit.api.json). Same code, level, message and place as dev.builder. **What changes for a project already
+  written**: these warnings are promoted like the others (they are no longer in `core::LENIENT`, which keeps only
+  `requires_unused`): a project with a light node and no `core.light` installed, a sound or a hud node, a section of a
+  kit that is not installed, now fails `--check` and the build (`--lenient` keeps them warnings). Install the kit or
+  remove the node. The parity test of module-kits (`tools/parity/parity.mjs --compiler`) fails as soon as a
+  diagnostic of dev.builder is missing from `--check`.
+
 - **`gripforge-build` checks the kits the project installs against what they need, with the function of the start**
   (decision of Damien 29/11, module-kits lot 11): `--check` and the build call `kits::check_required`
   (`crates/scene-format/src/kits.rs`), the one copy the gateways, the page's wasm and dev.builder call when a game
