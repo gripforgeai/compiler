@@ -6,7 +6,8 @@
 //! slot, `<its folder>/hud/<id>/` (referenced, never copied); else the slot is left to the assets the kits bring. The
 //! same rules, at parity, as module-kits' build of a project (`tools/kit-modules/game-hud.mjs`, `gameHud`) and
 //! dev.builder on the page (`kits/dev_builder/present/web/dev-hud.mjs`: `hudSlotsOf`, `projectFolders`,
-//! `projectHudFiles`).
+//! `projectHudFiles`). The asset themes of core.webui's config (`themePreset: "<id>@<range>"`, `themes`) are found by
+//! the same rule (key `theme:<id>`, `theme_slots_of`), their folder written in `themes` as `{ asset, file }`.
 
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
@@ -39,13 +40,14 @@ pub fn hud_slots_of(doc: &Json) -> (Vec<(String, String)>, Vec<String>) {
         .into_iter()
         .flatten()
         .find(|k| k["id"] == "core.webui" && k["enabled"] != false);
-    let slots = webui
+    let mut slots: Vec<(String, String)> = webui
         .and_then(|w| w.pointer("/config/hud"))
         .and_then(Json::as_object)
         .into_iter()
         .flatten()
         .filter_map(|(k, e)| own(k, e))
         .collect();
+    slots.extend(theme_slots_of(webui.and_then(|w| w.get("config"))));
     let includes = doc
         .get("includes")
         .and_then(Json::as_array)
@@ -54,6 +56,54 @@ pub fn hud_slots_of(doc: &Json) -> (Vec<(String, String)>, Vec<String>) {
         .filter_map(|i| i.get("file").and_then(Json::as_str).map(String::from))
         .collect();
     (slots, includes)
+}
+
+/// The prefix of the key of an asset theme among the slots (`theme:<id>`): not a slot of the HUD, a theme of
+/// core.webui (module-kits dev-hud.mjs `THEME_KEY`).
+pub const THEME_KEY: &str = "theme:";
+
+/// The id of an asset theme's spec (`<id>@<range>`), when it names an asset: two dotted words at least.
+fn theme_id(spec: &str) -> Option<&str> {
+    let id = spec.split('@').next().unwrap_or("");
+    let word = |w: &str| {
+        !w.is_empty()
+            && w.bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
+    };
+    let first = id.bytes().next();
+    (id.contains('.')
+        && first.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && id.split('.').all(word))
+    .then_some(id)
+}
+
+/// The asset themes core.webui's config offers without a folder, as slots `("theme:<id>", spec)`: each entry of
+/// `themes` (`"<id>@<range>"`, or `{ asset }` without `file`), then `themePreset` when it names an asset; once each
+/// (module-kits dev-hud.mjs `themeSlotsOf`).
+pub fn theme_slots_of(config: Option<&Json>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let listed = config
+        .and_then(|c| c.get("themes"))
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten();
+    for e in listed.chain(config.and_then(|c| c.get("themePreset"))) {
+        let spec = match e {
+            Json::String(s) => Some(s.as_str()),
+            Json::Object(o) if o.get("file").is_none_or(|f| f.is_null() || f == false) => {
+                o.get("asset").and_then(Json::as_str)
+            }
+            _ => None,
+        };
+        let Some((spec, id)) = spec.and_then(|s| theme_id(s).map(|id| (s, id))) else {
+            continue;
+        };
+        let key = format!("{THEME_KEY}{id}");
+        if !out.iter().any(|(k, _)| *k == key) {
+            out.push((key, spec.to_string()));
+        }
+    }
+    out
 }
 
 /// The folders of the project where the asset `id` of a slot is looked for, in order, as absolute paths: the build of
@@ -97,37 +147,62 @@ pub fn own_hud_files(project_file: &Path, out: &Path, game: &mut Json) -> Vec<(S
     let project_dir = normalize(project_file.parent().unwrap_or(Path::new(".")));
     let mut found = Vec::new();
     slots(project_file, &mut BTreeSet::new(), &mut found);
-    let Some(installed) = game
+    let Some(config) = game
         .pointer_mut("/project/installed")
         .and_then(Json::as_array_mut)
-    else {
-        return given;
-    };
-    let Some(hud) = installed
-        .iter_mut()
-        .find(|k| k["id"] == "core.webui" && k["enabled"] != false)
-        .and_then(|w| w.pointer_mut("/config/hud"))
-        .and_then(Json::as_object_mut)
+        .and_then(|i| {
+            i.iter_mut()
+                .find(|k| k["id"] == "core.webui" && k["enabled"] != false)
+        })
+        .and_then(|w| w.get_mut("config"))
+        .filter(|c| c.is_object())
     else {
         return given;
     };
     for (key, spec, from_dir) in found {
-        let Some(slot) = hud.get_mut(&key).filter(|s| s.is_object()) else {
-            continue;
-        };
-        if slot.get("file").is_some_and(|f| !f.is_null() && f != false)
-            || given.iter().any(|(k, _)| *k == key)
-        {
+        if given.iter().any(|(k, _)| *k == key) {
             continue;
         }
         let id = spec.split('@').next().unwrap_or(&spec);
-        let Some(folder) = project_folders(&project_dir, &from_dir, id)
-            .into_iter()
-            .find(|f| f.join("passport.json").is_file())
+        let folder = || {
+            project_folders(&project_dir, &from_dir, id)
+                .into_iter()
+                .find(|f| f.join("passport.json").is_file())
+                .map(|f| format!("{}/", relative(&normalize(&f), &normalize(out))))
+        };
+        // An asset theme: its folder goes in `themes` as `{ asset, file }` (core.webui's theme-assets.mjs reads it there).
+        if key.starts_with(THEME_KEY) {
+            let themes = config["themes"].as_array().cloned().unwrap_or_default();
+            let named = |e: &Json| {
+                e.as_str()
+                    .or_else(|| e.get("asset").and_then(Json::as_str))
+                    .and_then(|s| s.split('@').next())
+                    == Some(id)
+            };
+            if themes
+                .iter()
+                .any(|e| named(e) && e.get("file").is_some_and(|f| !f.is_null() && f != false))
+            {
+                continue;
+            }
+            let Some(file) = folder() else { continue };
+            let mut kept: Vec<Json> = themes.into_iter().filter(|e| !named(e)).collect();
+            kept.push(serde_json::json!({ "asset": spec, "file": file }));
+            config["themes"] = Json::Array(kept);
+            given.push((key, file));
+            continue;
+        }
+        let Some(slot) = config
+            .get_mut("hud")
+            .and_then(|h| h.get_mut(&key))
+            .filter(|s| s.is_object())
         else {
             continue;
         };
-        let file = format!("{}/", relative(&normalize(&folder), &normalize(out)));
+        if slot.get("file").is_some_and(|f| !f.is_null() && f != false) {
+            continue;
+        }
+        let Some(file) = folder() else { continue };
         slot["file"] = Json::String(file.clone());
         given.push((key, file));
     }
@@ -264,5 +339,72 @@ mod tests {
         );
         let (d, mut g) = project("none");
         assert!(own_hud_files(&d.join("project.gripforge"), &d.join(".build"), &mut g).is_empty());
+    }
+
+    /// The asset themes of core.webui's config (`themePreset: "<id>@<range>"`, `themes`), found by the same rule as a
+    /// slot's asset and written in `themes` as `{ asset, file }` (module-kits dev-hud.mjs `themeSlotsOf`, `projectHudFiles`).
+    #[test]
+    fn the_asset_themes_of_the_config_get_their_folder_in_themes() {
+        let d = std::env::temp_dir().join(format!("gfc-hud-{}-themes", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let config = json!({ "themePreset": "core.webui.theme-neon@^1", "themes": ["core.webui.theme-pixel@^1", "blue", { "asset": "core.webui.theme-x@^1", "file": "own/" }, "core.webui.theme-none@^1"] });
+        let doc =
+            json!({ "id": "themes", "installed": [{ "id": "core.webui", "config": config }] });
+        std::fs::write(d.join("project.gripforge"), doc.to_string()).unwrap();
+        assert_eq!(
+            hud_slots_of(&doc).0,
+            vec![
+                (
+                    "theme:core.webui.theme-pixel".to_string(),
+                    "core.webui.theme-pixel@^1".to_string()
+                ),
+                (
+                    "theme:core.webui.theme-none".to_string(),
+                    "core.webui.theme-none@^1".to_string()
+                ),
+                (
+                    "theme:core.webui.theme-neon".to_string(),
+                    "core.webui.theme-neon@^1".to_string()
+                ),
+            ],
+            "themes then themePreset, an embedded name and a theme with its folder left out"
+        );
+        asset(
+            &d.join("hud/core.webui.theme-neon"),
+            "core.webui.theme-neon",
+        );
+        asset(
+            &d.join(".build/hud/core.webui.theme-pixel"),
+            "core.webui.theme-pixel",
+        );
+        let mut g =
+            json!({ "project": { "installed": [{ "id": "core.webui", "config": config }] } });
+        let given = own_hud_files(&d.join("project.gripforge"), &d.join(".build"), &mut g);
+        assert_eq!(
+            given,
+            vec![
+                (
+                    "theme:core.webui.theme-pixel".to_string(),
+                    "hud/core.webui.theme-pixel/".to_string()
+                ),
+                (
+                    "theme:core.webui.theme-neon".to_string(),
+                    "../hud/core.webui.theme-neon/".to_string()
+                ),
+            ]
+        );
+        let c = &g["project"]["installed"][0]["config"];
+        assert_eq!(
+            c["themes"],
+            json!(["blue", { "asset": "core.webui.theme-x@^1", "file": "own/" }, "core.webui.theme-none@^1",
+                { "asset": "core.webui.theme-pixel@^1", "file": "hud/core.webui.theme-pixel/" },
+                { "asset": "core.webui.theme-neon@^1", "file": "../hud/core.webui.theme-neon/" }]),
+            "the folder in themes, a theme the project does not bring left to the kits"
+        );
+        assert_eq!(
+            c["themePreset"], "core.webui.theme-neon@^1",
+            "the choice stays one line"
+        );
     }
 }
