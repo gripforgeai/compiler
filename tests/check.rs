@@ -461,13 +461,20 @@ fn a_sound_or_a_hud_node_is_said_not_placed() {
 }
 
 /// A section of a kit that exposes no element to scenes, because it is not installed, is said with dev.builder's code
-/// (`section_not_read`, gripforge-scene-format `place::unread`) beside the validator's `section_not_installed`.
+/// (`section_not_read`, gripforge-scene-format `place::unread`), once: `section_not_installed` is retired (decision of
+/// Damien 02/12, one code for one sense).
 #[test]
 fn a_section_no_installed_kit_reads_is_said_as_dev_builder_says_it() {
     let mut p = room();
     uninstall(&mut p, "core.light");
     let a = check(p);
+    assert!(with_code(&a, "section_not_installed").is_empty(), "{a}");
     let unread = with_code(&a, "section_not_read");
+    assert_eq!(
+        unread.len(),
+        1,
+        "said once, not by the validator and the check both: {a}"
+    );
     assert!(
         unread.iter().any(|(l, s, n, f, promoted)| l == "error"
             && s == "level"
