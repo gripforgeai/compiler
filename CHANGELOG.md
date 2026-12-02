@@ -17,7 +17,9 @@
   **installs** (the kits a game loads, what dev.builder reads them with), no longer with every kit of the catalog: a
   node of a type only an absent kit declares (a `collision` without `core.physics`) is `node_type_unknown` and its key
   `field_unknown`, as in the development mode (`--resolve` keeps the whole catalog, for the parity of the resolution).
-  The parity test of module-kits (`tools/parity/parity.mjs --compiler`) fails as soon as a
+  The generated code poses nothing through a kit installed with `enabled: false` (a light through a disabled
+  `core.light`, an element of a disabled kit's section), as dev.builder, which does not count such a kit
+  (`expand::installed_of`); it posed them before. The parity test of module-kits (`tools/parity/parity.mjs --compiler`) fails as soon as a
   diagnostic of dev.builder is missing from `--check`.
 
 - **`gripforge-build` checks the kits the project installs against what they need, with the function of the start**

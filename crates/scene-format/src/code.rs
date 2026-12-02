@@ -113,7 +113,12 @@ pub fn code(
     // its `$var`), as the validator above and the pack read it; the issues of the resolution are already in `issues`.
     let (resolved, _) = crate::include::resolve_project(project, files);
     let project = &resolved;
-    let kits: Vec<String> = installed(project).into_iter().map(|(id, _)| id).collect();
+    // The kits the game loads: installed and not disabled (`enabled: false`), as dev.builder counts them
+    // (`expand::installed_of`): nothing is posed through a disabled kit.
+    let kits: Vec<String> = crate::expand::installed_of(project)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
     let mut reg = reg.clone();
     reg.sections.retain(|k, _| kits.contains(k));
     let opt = Options::of(project);
