@@ -6,7 +6,7 @@
 //! - `{ "op": "check", project, files, kits, lenient?, targets? }`: the project checked by the common core (core/scene-format
 //!   `validate_project`, the same validator as dev.builder and the MCP), then **strictly**: a build accepts no
 //!   guess, so every warning of the tolerant validator is an error here (`promoted: true`), but for an old `requires`
-//!   ([`LENIENT`]); what dev.builder says when it reads the project and the validator does not (core/scene-format
+//!   and the nodes no kit places yet ([`LENIENT`]); what dev.builder says when it reads the project and the validator does not (core/scene-format
 //!   `place::not_placed`: `light_not_placed`, `camera_not_placed`, `sound_not_placed`, `hud_not_placed`;
 //!   `place::unread`: `section_not_read`), the same codes from the same functions, promoted alike; every installed or required kit must have its kit.api.json in
 //!   the catalog (`kit_unknown`: no accessor can be generated without it); every installed kit has what it needs for
@@ -37,10 +37,13 @@ use crate::strict;
 pub const GAME_MODULE: &str = "game.main";
 /// The kits of the development mode, never shipped in a built game (the compiled code poses the scenes).
 pub const DEV_KITS: &[&str] = &["scene.builder", "dev.builder"];
-/// The warnings a build keeps as warnings, never promoted. The nodes dev.builder only reads and shows
-/// (`light_not_placed`, ...) are promoted like the others (decision of Damien 02/12: the build says what the development
-/// mode says, a template that leaves a light unplaced is refused).
+/// The warnings a build keeps as warnings, never promoted. The nodes dev.builder only reads and shows because the kit
+/// that places them is not installed or turned off (`light_not_placed`, `camera_not_placed`) are promoted like the
+/// others (decision of Damien 02/12: a template that leaves a light unplaced is refused); a node whose type no kit
+/// places yet has no fix but to wait for that kit (`sound_not_placed`, `hud_not_placed`: « keep it »), it stays a warning.
 pub const LENIENT: &[&str] = &[
+    "sound_not_placed",
+    "hud_not_placed",
     // An old `requires` is read without error (decision of Damien 29/11): a warning, never promoted.
     REQUIRES_UNUSED,
 ];

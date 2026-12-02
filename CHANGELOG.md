@@ -10,10 +10,10 @@
   config turns its placing off, or no kit places that type yet; `placer_of`, `LIGHT_KIT`, `CAMERA_KIT`) and
   `place::unread` (`section_not_read`: a section whose kit exposes no element to scenes; in a build, the installed
   kits' kit.api.json). Same code, level, message and place as dev.builder. **What changes for a project already
-  written**: these warnings are promoted like the others (they are no longer in `core::LENIENT`, which keeps only
-  `requires_unused`): a project with a light node and no `core.light` installed, a sound or a hud node, a section of a
-  kit that is not installed, now fails `--check` and the build (`--lenient` keeps them warnings). Install the kit or
-  remove the node. The check reads the scenes with the node types and the sections of the kits the project
+  written**: `light_not_placed`, `camera_not_placed` and `section_not_read` are promoted like the others (the first two
+  leave `core::LENIENT`): a project with a light node and no `core.light` installed, or a section of a kit that is not
+  installed, now fails `--check` and the build (`--lenient` keeps them warnings); install the kit or remove the node.
+  `sound_not_placed` and `hud_not_placed` stay warnings (`LENIENT`): no kit places these types yet, nothing to fix. The check reads the scenes with the node types and the sections of the kits the project
   **installs** (the kits a game loads, what dev.builder reads them with), no longer with every kit of the catalog: a
   node of a type only an absent kit declares (a `collision` without `core.physics`) is `node_type_unknown` and its key
   `field_unknown`, as in the development mode (`--resolve` keeps the whole catalog, for the parity of the resolution).

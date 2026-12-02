@@ -438,7 +438,8 @@ fn a_light_whose_placing_dev_builder_turns_off_is_said() {
     assert!(with_code(&a, "camera_not_placed").is_empty(), "{a}");
 }
 
-/// A sound or a hud node: no kit places these types yet, said at each node (`sound_not_placed`, `hud_not_placed`).
+/// A sound or a hud node: no kit places these types yet, said at each node (`sound_not_placed`, `hud_not_placed`), a
+/// warning the build keeps (no fix but to wait for the kit: `LENIENT`).
 #[test]
 fn a_sound_or_a_hud_node_is_said_not_placed() {
     let mut p = room();
@@ -446,6 +447,14 @@ fn a_sound_or_a_hud_node_is_said_not_placed() {
     nodes.push(json!({ "name": "Music", "type": "sound" }));
     nodes.push(json!({ "name": "Panel", "type": "hud" }));
     let a = check(p);
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(
+        with_code(&a, "sound_not_placed")
+            .iter()
+            .chain(&with_code(&a, "hud_not_placed"))
+            .all(|i| i.0 == "warning" && !i.4),
+        "{a}"
+    );
     assert_eq!(with_code(&a, "sound_not_placed").len(), 1, "{a}");
     assert_eq!(with_code(&a, "hud_not_placed").len(), 1, "{a}");
     assert_eq!(with_code(&a, "sound_not_placed")[0].2, "Music");
