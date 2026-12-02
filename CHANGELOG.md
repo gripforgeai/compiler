@@ -2,7 +2,7 @@
 
 ## [Unreleased] (0.1.2)
 
-- **The asset themes of core.webui are found like a slot's asset** (module-kits#2627, decision of Damien 02/12: two
+- **The asset themes of core.webui are found like a slot's asset** (module-kits#2629, decision of Damien 02/12: two
   embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's
   config that names an asset without `file` get the project's folder of that asset (`.build/hud/<id>/`, then `hud/<id>/`
   beside the declaring file), written in `themes` as `{ asset, file }` (`file` relative to `game.json`; listed in
