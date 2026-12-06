@@ -5,10 +5,15 @@
 //! - the light and camera nodes: what core.light and core.camera receive ([`light_params`], [`camera_look`],
 //!   [`camera_params`]);
 //! - the kits' sections: which are written ([`wanted`]), the element and its complete properties ([`resolve_section`]),
-//!   the order of the kits ([`ordered`]) and the `spec` of `create` ([`element_spec`]).
+//!   the order of the kits ([`ordered`]) and the `spec` of `create` ([`element_spec`]);
+//! - what a scene asks and no kit will do: a node whose type no installed kit places ([`placer_of`], [`not_placed`]:
+//!   `light_not_placed`, `camera_not_placed`, `sound_not_placed`, `hud_not_placed`), a section no kit reads
+//!   ([`unread`]: `section_not_read`). dev.builder says them when it reads the project, the build says them in its
+//!   check (gripforge-build `--check`): the same codes, levels and messages, from these functions only.
 //!
 //! Moved here from kits/dev_builder/logic (place.rs, sections.rs) unchanged in behaviour.
 
+use crate::code::Options;
 use crate::issue::Issue;
 use crate::math::rotate;
 use crate::registry::{At, Element, Registry};
@@ -296,4 +301,100 @@ pub fn element_spec(
         spec["parentArchetype"] = json!(k.parent_archetype);
     }
     spec
+}
+
+/// The kit that places the light nodes of a scene (dev.builder at run time, the built code ahead of time).
+pub const LIGHT_KIT: &str = "core.light";
+/// The kit that places the camera nodes of a scene.
+pub const CAMERA_KIT: &str = "core.camera";
+
+/// The node types dev.builder hands to another kit to be placed, and that kit: `Some(Some(kit))`, `Some(None)` when no
+/// kit places that type yet (the node is read and shown), `None` for a type dev.builder does not hand over.
+pub fn placer_of(ty: &str) -> Option<Option<&'static str>> {
+    match ty {
+        "light" => Some(Some(LIGHT_KIT)),
+        "camera" => Some(Some(CAMERA_KIT)),
+        "sound" | "hud" => Some(None),
+        _ => None,
+    }
+}
+
+/// The nodes of a resolved scene that will only be read and shown, never placed (a warning each, at the node): no kit
+/// places their type yet (`sound_not_placed`, `hud_not_placed`), dev.builder's config turns their placing off, or the kit
+/// that places them is not installed (`light_not_placed`, `camera_not_placed`). `installed`: the kits the project installs
+/// and enables (`expand::installed_of`); `opt`: dev.builder's config ([`Options::of`]). The one rule: dev.builder calls it
+/// when it reads the project, gripforge-build in its check.
+pub fn not_placed(
+    tree: &Tree,
+    installed: &[(String, Option<String>)],
+    opt: &Options,
+) -> Vec<Issue> {
+    let has = |kit: &str| installed.iter().any(|(k, _)| k == kit);
+    let mut out = Vec::new();
+    for n in tree.nodes.iter().filter(|n| n.visible) {
+        let Some(kit) = placer_of(&n.ty) else {
+            continue;
+        };
+        let off = match kit {
+            Some(LIGHT_KIT) => !opt.lights,
+            Some(_) => !opt.cameras,
+            None => false,
+        };
+        if let Some(i) = not_placed_one(&n.ty, kit, off, has) {
+            out.push(i.in_file(&n.file).at(&n.path, ""));
+        }
+    }
+    out
+}
+
+/// Why a node of a type dev.builder hands over will only be read and shown, if it will.
+fn not_placed_one(
+    ty: &str,
+    kit: Option<&'static str>,
+    off: bool,
+    has: impl Fn(&str) -> bool,
+) -> Option<Issue> {
+    let code = match ty {
+        "sound" => "sound_not_placed",
+        "hud" => "hud_not_placed",
+        "light" => "light_not_placed",
+        _ => "camera_not_placed",
+    };
+    let (message, fix) = match kit {
+        None => (
+            format!("no kit places {ty} nodes yet: the node is read and shown (dev.builder.tree), not played"),
+            "keep it: it will be placed when the kit that owns this type is installed".to_string(),
+        ),
+        Some(_) if off => (
+            format!("the config of dev.builder turns the placing of {ty} nodes off: the node is only read"),
+            format!("set dev.builder's config {ty}s to true, or remove the node"),
+        ),
+        Some(k) if !has(k) => (
+            format!("{k} is not installed: this {ty} node is read and shown, not placed"),
+            format!("install {k} in the project (installed list)"),
+        ),
+        Some(_) => return None,
+    };
+    Some(Issue::warning(code, message, fix))
+}
+
+/// The sections of a resolved scene that no kit reads (a warning each, `section_not_read`): their kit is not among
+/// those that expose elements to scenes (`reg.sections`: at run time the kits that exposed to dev.builder, in a build
+/// the installed kits' kit.api.json), because it is not installed or exposes none. `reader`: the kit that reads the
+/// project (its own sections are not handed over); game.engine reads its own from the lowering. The one rule:
+/// dev.builder calls it when its problems are asked, gripforge-build in its check.
+pub fn unread(reg: &Registry, tree: &Tree, file: &str, reader: &str) -> Vec<Issue> {
+    wanted(tree, file)
+        .into_iter()
+        .filter(|w| w.kit != "game.engine" && w.kit != reader && !reg.sections.contains_key(&w.kit))
+        .map(|w| {
+            Issue::warning(
+                "section_not_read",
+                format!("no element of {} is exposed to scenes (the kit is not installed, or exposes none): the section is kept, the kit keeps its defaults", w.kit),
+                format!("install {} (a kit that exposes elements for scene), or remove the section", w.kit),
+            )
+            .in_file(&w.file)
+            .at(&w.node, &format!("kits.{}", w.kit))
+        })
+        .collect()
 }

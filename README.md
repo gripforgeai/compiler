@@ -219,8 +219,16 @@ Never edit `.build/` by hand: change `project.gripforge` and generate again.
 
 ## Errors
 
-A build accepts no guess: every warning of the tolerant validator becomes an error (`promoted: true`), except the nodes
-that are only read (`sound_not_placed`, `hud_not_placed`, `light_not_placed`, `camera_not_placed`). Each problem names
+A build accepts no guess: every warning of the tolerant validator becomes an error (`promoted: true`). Two kinds stay
+warnings: an old `requires` (`requires_unused`) and a node no kit places yet (`sound_not_placed`, `hud_not_placed`).
+
+The check also says what dev.builder (the development mode) says when it reads the project. Same code, level and
+message, from the same functions of `crates/scene-format` (`place`):
+- a node only read and shown, because no installed kit places it (`light_not_placed`, `camera_not_placed`), promoted;
+- a section no installed kit reads (`section_not_read`), promoted.
+
+module-kits runs dev.builder on each of its projects and fails when one of its diagnostics is missing here
+(`kits/dev_builder/tests/diagnostics.rs`). Each problem names
 **the file, the scene, the element, the property, what is wrong and what is expected**:
 
 ```text

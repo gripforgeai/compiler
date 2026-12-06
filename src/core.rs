@@ -5,8 +5,10 @@
 //!
 //! - `{ "op": "check", project, files, kits, lenient?, targets? }`: the project checked by the common core (core/scene-format
 //!   `validate_project`, the same validator as dev.builder and the MCP), then **strictly**: a build accepts no
-//!   guess, so every warning of the tolerant validator is an error here (`promoted: true`), but for the few that only
-//!   say a node is read and not played ([`LENIENT`]); every installed or required kit must have its kit.api.json in
+//!   guess, so every warning of the tolerant validator is an error here (`promoted: true`), but for an old `requires`
+//!   and the nodes no kit places yet ([`LENIENT`]); what dev.builder says when it reads the project and the validator does not (core/scene-format
+//!   `place::not_placed`: `light_not_placed`, `camera_not_placed`, `sound_not_placed`, `hud_not_placed`;
+//!   `place::unread`: `section_not_read`), the same codes from the same functions, promoted alike; every installed or required kit must have its kit.api.json in
 //!   the catalog (`kit_unknown`: no accessor can be generated without it); every installed kit has what it needs for
 //!   each target (`targets`, default [`DEFAULT_TARGETS`]), judged by core/scene-format `kits::check_required`, the
 //!   same function as the readers that start the game (`kit_required`). Each issue says the file, the scene, the
@@ -21,10 +23,12 @@
 //! `files`: the scene files the project names (project path → parsed JSON), `kits`: the kit.api.json of the catalog.
 //! Nothing here knows a kit: the kits speak through their kit.api.json.
 
+use gripforge_scene_format::build::resolve_scene;
+use gripforge_scene_format::code::Options;
 use gripforge_scene_format::expand::{expand_project, installed_of};
 use gripforge_scene_format::issue::{Issue, Level};
 use gripforge_scene_format::requires::REQUIRES_UNUSED;
-use gripforge_scene_format::{kits as kit_needs, project, Registry};
+use gripforge_scene_format::{kits as kit_needs, place, project, Registry};
 use serde_json::{json, Map, Value as Json};
 
 use crate::strict;
@@ -33,15 +37,18 @@ use crate::strict;
 pub const GAME_MODULE: &str = "game.main";
 /// The kits of the development mode, never shipped in a built game (the compiled code poses the scenes).
 pub const DEV_KITS: &[&str] = &["scene.builder", "dev.builder"];
-/// The warnings a build keeps as warnings: a node read and shown, that no installed kit plays yet.
+/// The warnings a build keeps as warnings, never promoted. The nodes dev.builder only reads and shows because the kit
+/// that places them is not installed or turned off (`light_not_placed`, `camera_not_placed`) are promoted like the
+/// others (decision of Damien 02/12: a template that leaves a light unplaced is refused); a node whose type no kit
+/// places yet has no fix but to wait for that kit (`sound_not_placed`, `hud_not_placed`: « keep it »), it stays a warning.
 pub const LENIENT: &[&str] = &[
     "sound_not_placed",
     "hud_not_placed",
-    "light_not_placed",
-    "camera_not_placed",
     // An old `requires` is read without error (decision of Damien 29/11): a warning, never promoted.
     REQUIRES_UNUSED,
 ];
+/// The kit that reads a project in the development mode: its own sections are never handed to another kit.
+const DEV_READER: &str = "dev.builder";
 /// The targets a build is checked for when none is given (`--target`, `targets` of a request): the ones a build makes,
 /// the game's module in its two forms (crate::crate_gen `module_json`: the native player, target `bevy`, and the page,
 /// target `bevy-web`), the names the kits write in the `targets` of their dependencies.
@@ -162,12 +169,24 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
         .unwrap_or_default();
     let lenient = req.get("lenient") == Some(&Json::Bool(true));
     let kits = kits_of(req);
-    let reg = registry(&kits);
     let read = |p: &str| files.get(p).cloned();
     // The validator resolves the project itself (its issues come with its own); the build's own rules read the
     // project resolved, as the pack and the generator do (core/scene-format crate::include).
     let written = project;
     let project = gripforge_scene_format::include::resolve_project(&written, &read).0;
+    // The node types and the sections of the kits the project installs, and only those: the kits a game loads, what
+    // dev.builder reads a scene with (game.engine's `nodeTypes`, the elements the kits expose). A node of a type only
+    // an absent kit declares is unknown here as there (`node_type_unknown`), never resolved by a kit the game lacks.
+    let installed = installed_of(&project);
+    let loaded: Vec<Json> = kits
+        .iter()
+        .filter(|a| {
+            let id = a.get("id").and_then(Json::as_str);
+            installed.iter().any(|(k, _)| Some(k.as_str()) == id)
+        })
+        .cloned()
+        .collect();
+    let reg = registry(&loaded);
     let scenes = scene_list(&project);
     let by_file: Map<String, Json> = scenes
         .iter()
@@ -182,6 +201,29 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
     for i in project::validate_project(&written, &read, &reg) {
         let promoted = !lenient && i.level == Level::Warning && !LENIENT.contains(&i.code);
         out.push(located(&i, &by_file, promoted));
+    }
+    // What dev.builder says when it reads the project and that the validator does not (gripforge-scene-format `place`,
+    // the one rule for both): the nodes only read and shown (`light_not_placed`, ...), the sections no kit reads
+    // (`section_not_read`: the kits that expose elements to scenes are, in a build, the installed kits' kit.api.json).
+    let opt = Options::of(&project);
+    let carried = gripforge_scene_format::build::carried(&project);
+    let scene_file = |p: &str| carried.get(p).cloned().or_else(|| files.get(p).cloned());
+    for s in project
+        .pointer("/data/scenes")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some((file, tree)) = resolve_scene(s, &reg, &scene_file) else {
+            continue;
+        };
+        for i in place::not_placed(&tree, &installed, &opt)
+            .into_iter()
+            .chain(place::unread(&reg, &tree, &file, DEV_READER))
+        {
+            let promoted = !lenient && i.level == Level::Warning && !LENIENT.contains(&i.code);
+            out.push(located(&i, &by_file, promoted));
+        }
     }
     if !lenient {
         out.extend(strict::check(&project, &files, &kits, &reg));
