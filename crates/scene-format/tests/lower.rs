@@ -141,7 +141,7 @@ fn a_section_is_checked_against_its_kit_and_the_installed_kits() {
         [
             "section_invalid",
             "section_field_unknown",
-            "section_not_installed"
+            "section_not_read"
         ]
     );
     assert!(

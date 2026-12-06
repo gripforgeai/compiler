@@ -303,6 +303,8 @@ pub fn element_spec(
     spec
 }
 
+/// The kit that reads a project in the development mode: its own sections are never handed to another kit.
+pub const DEV_READER: &str = "dev.builder";
 /// The kit that places the light nodes of a scene (dev.builder at run time, the built code ahead of time).
 pub const LIGHT_KIT: &str = "core.light";
 /// The kit that places the camera nodes of a scene.

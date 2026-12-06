@@ -2,6 +2,15 @@
 
 ## [Unreleased] (0.1.2)
 
+- **One code for a section no kit reads: `section_not_read`** (decision of Damien 02/12, option A). The validator
+  (`project::validate_project`) says it through `place::unread`, the rule dev.builder calls. The kits that expose are
+  the installed ones.
+  - **Retired: `section_not_installed`.** A section of a kit the project does not install is `section_not_read`, at
+    the same place (file, node, `kits.<kit>`). Its fix says to install the kit or remove the section.
+  - A section of an installed kit that exposes no element to scenes is said too (before: only by dev.builder).
+  - A section on a hidden node is no longer said: dev.builder does not read it either.
+  - `gripforge-build --check` says it once (from the validator), promoted like the other warnings.
+
 - **`gripforge-build --check` says what dev.builder says when it reads a project** (decision of Damien 02/12: no gap
   between the compiler and dev.builder).
   - The rules dev.builder kept in its own code move into `crates/scene-format/src/place.rs`. Both readers call them.

@@ -47,8 +47,6 @@ pub const LENIENT: &[&str] = &[
     // An old `requires` is read without error (decision of Damien 29/11): a warning, never promoted.
     REQUIRES_UNUSED,
 ];
-/// The kit that reads a project in the development mode: its own sections are never handed to another kit.
-const DEV_READER: &str = "dev.builder";
 /// The targets a build is checked for when none is given (`--target`, `targets` of a request): the ones a build makes,
 /// the game's module in its two forms (crate::crate_gen `module_json`: the native player, target `bevy`, and the page,
 /// target `bevy-web`), the names the kits write in the `targets` of their dependencies.
@@ -203,8 +201,8 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
         out.push(located(&i, &by_file, promoted));
     }
     // What dev.builder says when it reads the project and that the validator does not (gripforge-scene-format `place`,
-    // the one rule for both): the nodes only read and shown (`light_not_placed`, ...), the sections no kit reads
-    // (`section_not_read`: the kits that expose elements to scenes are, in a build, the installed kits' kit.api.json).
+    // the one rule for both): the nodes only read and shown (`light_not_placed`, ...). The sections no kit reads
+    // (`section_not_read`) are said by the validator itself, above.
     let opt = Options::of(&project);
     let carried = gripforge_scene_format::build::carried(&project);
     let scene_file = |p: &str| carried.get(p).cloned().or_else(|| files.get(p).cloned());
@@ -214,13 +212,10 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
         .into_iter()
         .flatten()
     {
-        let Some((file, tree)) = resolve_scene(s, &reg, &scene_file) else {
+        let Some((_, tree)) = resolve_scene(s, &reg, &scene_file) else {
             continue;
         };
-        for i in place::not_placed(&tree, &installed, &opt)
-            .into_iter()
-            .chain(place::unread(&reg, &tree, &file, DEV_READER))
-        {
+        for i in place::not_placed(&tree, &installed, &opt) {
             let promoted = !lenient && i.level == Level::Warning && !LENIENT.contains(&i.code);
             out.push(located(&i, &by_file, promoted));
         }

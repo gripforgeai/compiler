@@ -261,27 +261,20 @@ fn check_tree(
     installed: Option<&[(String, Option<String>)]>,
 ) -> Vec<Issue> {
     let mut out = tree.issues.clone();
-    // A section of a kit the project does not install is not read: said, never refused (installed is the one list).
+    // A section no kit reads (its kit is not installed, or exposes no element to scenes): said, never refused, with
+    // the one code dev.builder says (`place::unread`, `section_not_read`; `section_not_installed` is retired, decision
+    // of Damien 02/12). The kits that expose are the installed ones (installed is the one list).
     if let Some(inst) = installed {
-        let present = |kit: &str| inst.iter().any(|(id, _)| id == kit);
-        for (kit, _) in &tree.kits {
-            if !present(kit) {
-                out.push(not_installed(kit, file, "", &format!("kits.{kit}")));
-            }
-        }
-        for n in &tree.nodes {
-            for (kit, _) in n
-                .raw
-                .get("kits")
-                .and_then(Json::as_object)
-                .into_iter()
-                .flatten()
-            {
-                if !present(kit) {
-                    out.push(not_installed(kit, &n.file, &n.path, &format!("kits.{kit}")));
-                }
-            }
-        }
+        let mut exposed = reg.clone();
+        exposed
+            .sections
+            .retain(|k, _| inst.iter().any(|(id, _)| id == k));
+        out.extend(crate::place::unread(
+            &exposed,
+            &tree,
+            file,
+            crate::place::DEV_READER,
+        ));
     }
     let scene_when = ["entered", "left", "event"].map(String::from);
     for i in check_bindings(&Json::Array(tree.on.clone()), &scene_when, "scene") {
@@ -299,16 +292,6 @@ fn check_tree(
             .filter(|i| i.code != "binding_invalid"),
     );
     out
-}
-
-fn not_installed(kit: &str, file: &str, node: &str, field: &str) -> Issue {
-    Issue::warning(
-        "section_not_installed",
-        format!("the section {kit} is used but the project does not install {kit}: it is not read"),
-        format!("add {{ \"id\": \"{kit}\" }} to installed of the project, or remove the section"),
-    )
-    .in_file(file)
-    .at(node, field)
 }
 
 /// Pack a project into the `game.json` envelope of the development mode (what dev.builder and game.engine are given
