@@ -2,6 +2,16 @@
 
 ## [Unreleased] (0.1.2)
 
+- **A built game says `prod` to its debugger** (decision of Damien 06/12; twin of module-kits#2687, where
+  `debug.inspector` reads `access.env` of its own config, `dev` | `prod`, absent: `dev`): the `game.json` of a build
+  (`core::pack`, beside the development kits left out) has `access.env = "prod"` in the config of `debug.inspector`
+  when the project installs it (`core::DEBUG_KIT`), always rewritten, even over a `dev` the project wrote, the rest of
+  the config kept; nothing is added to a project without the kit. `project.gripforge` is never written; `--dev`,
+  `--check` and `--resolve` write no `game.json`, and `crates/scene-format` (`pack_with`, what the development mode of
+  the kits repository calls) is untouched: no pin to raise there. **What changes for a project already built**: its
+  next build closes the debugger of the built game once the kits read the setting; the development mode opens it as
+  before.
+
 - **One code for a section no kit reads: `section_not_read`** (decision of Damien 02/12, option A). The validator
   (`project::validate_project`) says it through `place::unread`, the rule dev.builder calls. The kits that expose are
   the installed ones.
