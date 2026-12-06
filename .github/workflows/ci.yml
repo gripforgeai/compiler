@@ -7,6 +7,8 @@ name: CI
 # no npm, no paid AI call.
 # GitHub-hosted runners; never pull_request_target (a fork's pull request runs with a read-only token and no secret);
 # contents: read; actions pinned by SHA.
+# The only status to require on main is `ci-ok` (last job): it waits for all the others and fails if one failed or was
+# cancelled.
 on:
   pull_request:
   push:
@@ -172,3 +174,26 @@ jobs:
           cargo build --release --target wasm32-unknown-unknown --target-dir "$RUNNER_TEMP/target"
           if grep -n module-kits Cargo.lock; then exit 1; fi
           grep -q "file://$GITHUB_WORKSPACE?rev=$rev" Cargo.lock
+
+  ci-ok:
+    # The only status to require on main (ruleset merge-damien-seul, as in module-kits): green when every job above
+    # succeeded (or was skipped), red when one failed or was cancelled. Add each new job of this file to `needs`.
+    # Runs even when a job failed (always()). GitHub-hosted like the other jobs of this public repository: a fork's pull
+    # request never runs on a machine of the organisation.
+    if: always()
+    needs: [rust, binary, game]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read the results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | python3 -c '
+          import json, sys
+          needs = json.load(sys.stdin)
+          bad = {k: v["result"] for k, v in needs.items() if v["result"] not in ("success", "skipped")}
+          for k, v in needs.items():
+              print(k + ": " + v["result"])
+          sys.exit(1 if bad else 0)
+          '
