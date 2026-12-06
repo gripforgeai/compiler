@@ -178,6 +178,8 @@ gripforge-kit-access = { git = "https://github.com/gripforgeai/compiler", tag = 
 
 `--sdk <dir>` takes them by path, `--sdk-rev` (or `GRIPFORGE_SDK_REV`) another revision, `GRIPFORGE_SDK_GIT` another
 repository. The CI builds the example room this way, native and wasm, without any access to the kits repository.
+Its last job, `ci-ok`, waits for all the others and fails if one failed or was cancelled: it is the only status to
+require on `main`.
 
 **Demos of the kits repository**: they build from the sources, not from downloaded kits. `--kits-path <module-kits>/kits`
 makes the compiler read every kit, and so its accessor, in the sources (`kits/<kit>/kit.api.json`,
