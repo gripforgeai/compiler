@@ -15,7 +15,8 @@
 //!   promoted ([`resolve`]): what the development mode of the kits repository makes of the same project.
 //! - `{ "op": "pack", ... }`: the check, then the game.json of the built game: the project packed (core/scene-format
 //!   `pack_with`) and its scenes lowered for game.engine at build time (`expand_project`: no scene JSON resolved at
-//!   run time), the development kits ([`DEV_KITS`]) left out, the game's own module ([`GAME_MODULE`], the compiled
+//!   run time), the development kits ([`DEV_KITS`]) left out, `access.env = "prod"` written in the config of the
+//!   debugger it installs ([`DEBUG_KIT`]: a built game is a published game), the game's own module ([`GAME_MODULE`], the compiled
 //!   `init_scene.rs` + `module.rs`, with the game's code of `sources`) put last in the lock; with the scenes `{ id, module }` the crate is written for.
 //!
 //! `files`: the scene files the project names (project path → parsed JSON), `kits`: the kit.api.json of the catalog.
@@ -33,6 +34,9 @@ use crate::strict;
 pub const GAME_MODULE: &str = "game.main";
 /// The kits of the development mode, never shipped in a built game (the compiled code poses the scenes).
 pub const DEV_KITS: &[&str] = &["scene.builder", "dev.builder"];
+/// The kit of the debugger: a built game is a published game, and says so in the config of this kit
+/// (`access.env = "prod"`; the kit reads it there, absent: `dev`), whatever the project wrote.
+pub const DEBUG_KIT: &str = "debug.inspector";
 /// The warnings a build keeps as warnings: a node read and shown, that no installed kit plays yet.
 pub const LENIENT: &[&str] = &[
     "sound_not_placed",
@@ -320,6 +324,19 @@ pub fn pack(req: &Json) -> Json {
         .and_then(Json::as_array_mut)
     {
         a.retain(|v| !dev(v));
+        // A built game is published: its debugger reads `prod`, the rest of its config as written.
+        if let Some(k) = a
+            .iter_mut()
+            .find(|k| k.get("id").and_then(Json::as_str) == Some(DEBUG_KIT))
+        {
+            if !k["config"].is_object() {
+                k["config"] = json!({});
+            }
+            if !k["config"]["access"].is_object() {
+                k["config"]["access"] = json!({});
+            }
+            k["config"]["access"]["env"] = json!("prod");
+        }
     }
     if let Some(a) = game["project"]
         .get_mut("installed")
