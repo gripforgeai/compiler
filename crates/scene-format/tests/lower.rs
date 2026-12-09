@@ -75,11 +75,13 @@ fn a_scene_becomes_instances_entries_the_zones_of_world_zones_and_the_script_of_
 }
 
 #[test]
-fn two_nodes_that_give_the_same_id_and_a_tilted_node_are_reported() {
+fn two_nodes_that_give_the_same_id_and_a_tilted_entry_are_reported() {
+    // A tilted shape is no longer reported (its tilt reaches game.engine); an entry keeps a heading only.
     let scene = json!({ "nodes": [
         { "name": "A_b", "type": "shape" },
         { "name": "A", "children": [{ "name": "b", "type": "shape" }] },
-        { "name": "Tilted", "type": "shape", "rotation": [30, 0, 0] }
+        { "name": "Tilted", "type": "shape", "rotation": [30, 0, 0] },
+        { "name": "Leaning", "type": "entry", "rotation": [30, 0, 0] }
     ] });
     let list = [("s.gfscene", scene)];
     let t = resolve("s.gfscene", &Registry::base(), &files(&list));
@@ -89,6 +91,66 @@ fn two_nodes_that_give_the_same_id_and_a_tilted_node_are_reported() {
         .map(|i| i.code)
         .collect();
     assert_eq!(codes, ["id_collision", "rotation_dropped"]);
+}
+
+/// The instance of a node, lowered alone in a scene.
+fn lowered_instance(node: Json) -> (Json, Vec<&'static str>) {
+    let list = [("s.gfscene", json!({ "nodes": [node] }))];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    let codes = l.issues.iter().map(|i| i.code).collect();
+    (l.content["instances"][0].clone(), codes)
+}
+
+fn near(v: &Json, want: f64, at: &str) {
+    let got = v.as_f64().unwrap_or_else(|| panic!("{at}: not a number: {v}"));
+    assert!((got - want).abs() < 1e-9, "{at}: {got} != {want}");
+}
+
+#[test]
+fn a_tilted_and_scaled_instance_keeps_its_yaw_its_tilt_and_its_scale() {
+    // The decor of game.engine's demo (engine-decor): turned 30°, tilted 18° around Z, taller than wide.
+    let (inst, codes) = lowered_instance(json!({ "name": "tilted_crate", "type": "shape",
+        "shape": { "shape": "box", "size": [0.8, 0.8, 0.8] },
+        "position": [1, 0.75, 0], "rotation": [0, 30, 18], "scale": [1, 1.3, 1] }));
+    assert!(codes.is_empty(), "nothing dropped: {codes:?}");
+    near(&inst["yaw"], 30f64.to_radians(), "yaw");
+    near(&inst["rotation"][0], 0.0, "rotation[0]");
+    assert_eq!(inst["rotation"][1], json!(0.0), "the yaw is given once, by yaw");
+    near(&inst["rotation"][2], 18.0, "rotation[2]");
+    assert_eq!(inst["scale"], json!([1.0, 1.3, 1.0]));
+}
+
+#[test]
+fn the_tilt_and_the_scale_of_a_parent_reach_the_instance() {
+    let list = [("s.gfscene", json!({ "nodes": [
+        { "name": "Leaning", "rotation": [20, 90, 0], "scale": 2, "children": [{ "name": "Box", "type": "shape" }] }
+    ] }))];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    assert!(l.issues.is_empty(), "{:?}", l.issues);
+    let inst = &l.content["instances"][0];
+    near(&inst["yaw"], 90f64.to_radians(), "yaw");
+    near(&inst["rotation"][0], 20.0, "rotation[0]");
+    near(&inst["rotation"][2], 0.0, "rotation[2]");
+    assert_eq!(inst["scale"], json!([2.0, 2.0, 2.0]));
+}
+
+#[test]
+fn an_instance_turned_around_y_only_is_lowered_as_before() {
+    // No rotation nor scale key: the projects written so far lower byte for byte the same.
+    let (inst, codes) = lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": [0, 90, 0] }));
+    assert!(codes.is_empty(), "{codes:?}");
+    near(&inst["yaw"], std::f64::consts::FRAC_PI_2, "yaw");
+    assert!(inst.get("rotation").is_none() && inst.get("scale").is_none(), "{inst}");
+}
+
+#[test]
+fn the_rotation_and_the_scale_written_in_the_section_of_game_engine_win() {
+    let (inst, _) = lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": [10, 0, 0], "scale": 3,
+        "kits": { "game.engine": { "rotation": [5, 0, 0], "scale": 2 } } }));
+    assert_eq!(inst["rotation"], json!([5, 0, 0]));
+    assert_eq!(inst["scale"], json!(2));
 }
 
 #[test]
