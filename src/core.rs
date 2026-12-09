@@ -50,6 +50,10 @@ pub const LENIENT: &[&str] = &[
     "hud_not_placed",
     // An old `requires` is read without error (decision of Damien 29/11): a warning, never promoted.
     REQUIRES_UNUSED,
+    // A secret written in the project (x-secret, crates/scene-format/src/secret.rs): recommended, never forbidden
+    // (decision of Damien 09/12): the build goes on and says it.
+    "config_secret_inline",
+    "config_secret_unchecked",
 ];
 /// The targets a build is checked for when none is given (`--target`, `targets` of a request): the ones a build makes,
 /// the game's module in its two forms (crate::crate_gen `module_json`: the native player, target `bevy`, and the page,

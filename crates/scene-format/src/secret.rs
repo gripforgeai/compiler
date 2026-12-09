@@ -1,12 +1,12 @@
 //! The secret keys of a kit's config: a key whose schema says `"x-secret": true` (in the `configSchema` of the
-//! kit.api.json, at any depth: see [`check`]) never holds its value in project.gripforge, which goes whole
-//! into every package. It holds only a **reference** the server resolves at launch: `{ "env": "GF_TICKET_KEY" }`, the
-//! name of an environment variable (module-kits docs/design/sides.md § 3.3, decision Q15 = A: refused, not warned).
+//! kit.api.json, at any depth: see [`check`]) should not hold its value in project.gripforge, which goes whole
+//! into every package. Recommended: a **reference** the server resolves at launch: `{ "env": "GF_TICKET_KEY" }`, the
+//! name of an environment variable (module-kits docs/design/sides.md § 3.3, decision of Damien of 09/12: recommended, never forbidden: a warning, never promoted).
 //!
-//! The check is [`check`], called by `registry::check_config` for every installed kit: one error
+//! The check is [`check`], called by `registry::check_config` for every installed kit: one warning
 //! `config_secret_inline` per secret key holding anything but a well-formed reference. The issue names the kit, the
 //! key and the reference to write; **it never repeats the value** (an issue is printed, logged, sent to an AI).
-//! Readers: gripforge-build (`--check`, `pack`: an error stops the build) and the reference reader of the kits
+//! Readers: gripforge-build (`--check`, `pack`: kept a warning, never promoted, `core::LENIENT`) and the reference reader of the kits
 //! repository (`tools/parity`), the same function.
 
 use crate::Issue;
@@ -61,7 +61,7 @@ pub fn suggested_env(kit: &str, path: &str) -> String {
     out.trim_end_matches('_').to_string()
 }
 
-/// The secret keys of `kit`'s config `given`, checked against its `schema`: one error per secret key holding a value
+/// The secret keys of `kit`'s config `given`, checked against its `schema`: one warning per secret key holding a value
 /// (or a malformed reference). An absent or null key is fine (the kit has no secret, or gets it another way).
 ///
 /// A key is secret when its schema says `"x-secret": true` itself, beside or behind its `$ref` (`#/$defs/…`,
@@ -71,8 +71,8 @@ pub fn suggested_env(kit: &str, path: &str) -> String {
 /// every pattern: no regular expression here, the prudent side again), `items`, the branches and the references,
 /// along the values the project gives: at any depth the schema can say it. Each pair (schema node, value) is walked
 /// once, `x-secret` read before: a `$ref` loop, even one that branches, ends at once. A kit that declares no secret is
-/// not walked; one that does, with a value deeper than [`MAX_DEPTH`], is refused (`config_secret_unchecked`): never
-/// accepted unread.
+/// not walked; one that does, with a value deeper than [`MAX_DEPTH`], is said (`config_secret_unchecked`, a warning): never
+/// accepted without a word.
 pub fn check(kit: &str, schema: &Json, given: &Json) -> Vec<Issue> {
     if !declares_secret(schema, 0) {
         return Vec::new();
@@ -200,19 +200,19 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// The error for a value deeper than the walk goes, in the config of a kit that declares a secret.
+/// The warning for a value deeper than the walk goes, in the config of a kit that declares a secret.
 fn too_deep(kit: &str, path: &str) -> Issue {
-    Issue::error(
+    Issue::warning(
         "config_secret_unchecked",
         format!(
-            "{kit}: config {path} is deeper than {MAX_DEPTH} levels: the secret keys (x-secret) of {kit} cannot be checked there"
+            "{kit}: config {path} is deeper than {MAX_DEPTH} levels: the secret keys (x-secret) of {kit} cannot be checked there (a warning: the build goes on)"
         ),
         format!("write {path} with at most {MAX_DEPTH} levels"),
     )
     .at("", &format!("installed.{kit}.config.{path}"))
 }
 
-/// The error for a secret key that holds something else than a reference; what it holds is described by its kind
+/// The warning for a secret key that holds something else than a reference; what it holds is described by its kind
 /// only, never written.
 fn refused(kit: &str, path: &str, v: &Json) -> Issue {
     let what = match v {
@@ -223,13 +223,13 @@ fn refused(kit: &str, path: &str, v: &Json) -> Issue {
         _ => "a value written in the project",
     };
     let env = suggested_env(kit, path);
-    Issue::error(
+    Issue::warning(
         "config_secret_inline",
         format!(
-            "{kit}: config {path} is a secret (x-secret) and holds {what}: a secret never goes in project.gripforge, which every package carries"
+            "{kit}: config {path} is a secret (x-secret) and holds {what}: it goes into every package with project.gripforge; recommended: a reference read by the server at launch"
         ),
         format!(
-            "write \"{last}\": {{ \"{ENV}\": \"{env}\" }} and give the value to the server at launch (the environment variable {env})",
+            "recommended: write \"{last}\": {{ \"{ENV}\": \"{env}\" }} and give the value to the server at launch (the environment variable {env})",
             last = path.rsplit('.').next().unwrap_or(path)
         ),
     )

@@ -221,8 +221,9 @@ Never edit `.build/` by hand: change `project.gripforge` and generate again.
 
 ## Errors
 
-A build accepts no guess: every warning of the tolerant validator becomes an error (`promoted: true`). Two kinds stay
-warnings: an old `requires` (`requires_unused`) and a node no kit places yet (`sound_not_placed`, `hud_not_placed`).
+A build accepts no guess: every warning of the tolerant validator becomes an error (`promoted: true`). Three kinds stay
+warnings: an old `requires` (`requires_unused`), a node no kit places yet (`sound_not_placed`, `hud_not_placed`) and a
+secret written in the project (`config_secret_inline`, `config_secret_unchecked`: recommended, never forbidden).
 
 The check also says what dev.builder (the development mode) says when it reads the project. Same code, level and
 message, from the same functions of `crates/scene-format` (`place`):
@@ -238,22 +239,22 @@ error section_field_unknown — project.gripforge › scene level › property k
 error prop_out_of_range — project.gripforge › scene level › property kits.core.light.exposure: … Expected: …
 ```
 
-**No secret in the project.** A key of a kit's config that the kit declares secret (`"x-secret": true` in the
+**No secret in the project (recommended).** A key of a kit's config that the kit declares secret (`"x-secret": true` in the
 `configSchema` of its `kit.api.json`, at any depth: under `properties`, `additionalProperties`, `items`, in a branch of
 `oneOf` / `anyOf` / `allOf`, beside or behind a `$ref` and along a chain of them, under `patternProperties`) holds only a
 reference, the name of an environment variable the
-server reads at launch: `"ticketKey": { "env": "GF_TICKET_KEY" }`. Any other value (the key itself, an object, a
-malformed name) is the error `config_secret_inline`, never a warning, in `--check`, `--resolve` and the build: the
-project goes whole into every package. The message of the issue names the kit and the key, never the value; no
-`game.json` is written. `--resolve` still answers the project it read (`project`, the user's own file, as written),
+server reads at launch: `"ticketKey": { "env": "GF_TICKET_KEY" }`. Recommended, never forbidden (decision of Damien, 09/12): any other value
+(the key itself, an object, a malformed name) is the **warning** `config_secret_inline`, never promoted, in
+`--check`, `--resolve` and the build, which goes on and writes the game (the value then goes into the package: the
+project goes whole into every package). The message of the issue names the kit, the key and the advised variable, never the value. `--resolve` still answers the project it read (`project`, the user's own file, as written),
 value included: it is a reading of the file, never a package. Two prudent choices: one secret branch of a
 `oneOf` / `anyOf` / `allOf` makes the whole key secret, and every key is read under every pattern of
 `patternProperties`, named in `properties` or not (no regular expression in the format). A loop of `$ref` is walked
 once per value. A kit that declares no secret is not walked; in the config of one that does, a value deeper than 64
-levels is the error `config_secret_unchecked` (never accepted unread).
+levels is the warning `config_secret_unchecked` (never accepted without a word).
 
 ```text
-error config_secret_inline — project.gripforge › property installed.core.net.config.ticketKey: core.net: config ticketKey is a secret (x-secret) and holds a value written in the project: … Expected: write "ticketKey": { "env": "GF_CORE_NET_TICKET_KEY" } and give the value to the server at launch …
+warning config_secret_inline — project.gripforge › property installed.core.net.config.ticketKey: core.net: config ticketKey is a secret (x-secret) and holds a value written in the project: … Expected: write "ticketKey": { "env": "GF_CORE_NET_TICKET_KEY" } and give the value to the server at launch …
 ```
 
 `$schema` at the head of a project or of a scene file (the path of the published schema, for the editors) is accepted:
@@ -272,8 +273,8 @@ kept as written, never read, never an error.
 | `source_missing`, `source_outside`, `source_duplicate`, `source_not_rust`, `sources_invalid`, `source_name_invalid`, `source_unreadable`, `source_mod_undeclared` | a file of `sources` that cannot be a module of game.main ([the table](docs/sources.md#errors)) |
 | `sources_module_missing`, `sources_module_ambiguous` | no source declares the module of the game (`pub struct X;` + `impl KitModule for X`), or several |
 | `source_undeclared` (warning) | a `.rs` beside the project that `sources` does not list: not compiled |
-| `config_secret_inline` | a secret key of a kit's config (`x-secret`) holds anything but `{ "env": "<VARIABLE>" }` |
-| `config_secret_unchecked` | the config of a kit that declares a secret is deeper than 64 levels: its secrets cannot be checked |
+| `config_secret_inline` (warning, never promoted) | a secret key of a kit's config (`x-secret`) holds anything but `{ "env": "<VARIABLE>" }` |
+| `config_secret_unchecked` (warning, never promoted) | the config of a kit that declares a secret is deeper than 64 levels: its secrets cannot be checked |
 | the codes of the project format | `section_field_unknown`, `prop_invalid`, `prop_out_of_range`, `scene_unknown`, `scene_file_missing`, `scene_cycle`, `scene_empty`, `section_not_read`, `requires_unused`, `kit_required`, `kit_compiler`, `name_duplicate`, `node_type_unknown`… |
 
 ## Develop
