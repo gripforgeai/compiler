@@ -37,12 +37,15 @@ fn secret_issues(config: Json) -> Vec<gripforge_scene_format::Issue> {
 }
 
 #[test]
-fn a_secret_written_in_the_project_is_an_error_that_names_the_kit_the_key_and_the_reference_to_write(
+fn a_secret_written_in_the_project_is_a_warning_that_names_the_kit_the_key_and_the_reference_to_write(
 ) {
     let got = secret_issues(json!({ "ticketKey": FAKE, "port": 7777 }));
     assert_eq!(got.len(), 1, "{got:?}");
     let i = &got[0];
-    assert!(i.is_error(), "{i:?}");
+    assert!(
+        !i.is_error(),
+        "a warning (recommended, never forbidden): {i:?}"
+    );
     assert_eq!(i.field, "installed.core.net.config.ticketKey");
     assert!(
         i.message.contains("core.net") && i.message.contains("ticketKey"),
@@ -71,7 +74,7 @@ fn a_reference_to_an_environment_variable_is_accepted_and_not_said_of_the_wrong_
 }
 
 #[test]
-fn a_malformed_reference_is_refused_too() {
+fn a_malformed_reference_is_said_too() {
     for bad in [
         json!({ "env": "" }),
         json!({ "env": "gf ticket" }),
@@ -83,7 +86,7 @@ fn a_malformed_reference_is_refused_too() {
     ] {
         let got = secret_issues(json!({ "ticketKey": bad.clone() }));
         assert_eq!(got.len(), 1, "{bad}: {got:?}");
-        assert!(got[0].is_error());
+        assert!(!got[0].is_error());
         assert!(
             !got[0].message.contains(FAKE) && !got[0].fix.contains(FAKE),
             "{got:?}"

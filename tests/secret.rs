@@ -42,31 +42,38 @@ fn op(op: &str, p: Json) -> Json {
     run(&json!({ "op": op, "project": p, "files": {}, "kits": kits() }))
 }
 
+/// Decision of Damien (09/12): a practice is recommended, never forbidden. A secret written in the project is a
+/// warning, never promoted: the check passes and the pack writes the game; the issue names the kit, the key and the
+/// variable to use, and never repeats the value.
 #[test]
-fn a_secret_value_in_the_project_stops_the_check_and_the_pack_without_printing_it() {
+fn a_secret_value_in_the_project_is_a_warning_that_never_repeats_it_and_the_game_builds() {
     for which in ["check", "pack"] {
         let a = op(which, room_with(json!({ "signingKey": FAKE })));
-        assert_eq!(a["ok"], false, "{which}: {a}");
+        assert_eq!(a["ok"], true, "{which}: {a}");
         let issues = a["issues"].as_array().expect("issues");
         let i = issues
             .iter()
             .find(|i| i["code"] == "config_secret_inline")
             .unwrap_or_else(|| panic!("{which}: {a}"));
-        assert_eq!(i["level"], "error", "{i}");
+        assert_eq!(i["level"], "warning", "{i}");
+        assert_ne!(i["promoted"], json!(true), "never promoted: {i}");
         assert_eq!(i["field"], "installed.test.secretive.config.signingKey");
+        let said = format!("{} {}", i["message"], i["fix"]);
         assert!(
-            i["message"].as_str().unwrap().contains("test.secretive"),
+            said.contains("test.secretive") && said.contains("signingKey"),
             "{i}"
         );
         assert!(
-            a.get("game").is_none_or(Json::is_null),
-            "{which}: a game was packed: {a}"
+            said.contains("GF_TEST_SECRETIVE_SIGNING_KEY"),
+            "the advised variable: {i}"
         );
         assert!(
-            !a.to_string().contains(FAKE),
-            "{which}: the value leaks in the answer"
+            !a["issues"].to_string().contains(FAKE),
+            "{which}: the value leaks in the issues"
         );
     }
+    let a = op("pack", room_with(json!({ "signingKey": FAKE })));
+    assert!(a["game"].is_object(), "the game is built: {a}");
 }
 
 #[test]
