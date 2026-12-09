@@ -10,7 +10,8 @@
   refuse the project, the message names the kit, the key and the variable to write (`GF_<KIT>_<KEY>`), never the
   value (`--resolve` still answers the project as read, the user's own file). A key is secret at any depth the schema
   can say it: `properties`, `additionalProperties`, `items`, a branch of `oneOf` / `anyOf` / `allOf`, a `$ref` to
-  `$defs`. A secret key is no longer said `config_invalid` (its type is not the question). The reference reader of the
+  `$defs`, `patternProperties` (every pattern, prudent); one secret branch makes the whole key secret; each pair
+  (schema, value) is walked once, so a branching `$ref` loop ends at once. A secret key is no longer said `config_invalid` (its type is not the question). The reference reader of the
   kits repository runs the same function (pin to raise there, its twin).
 
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two

@@ -64,21 +64,34 @@ pub fn suggested_env(kit: &str, path: &str) -> String {
 /// The secret keys of `kit`'s config `given`, checked against its `schema`: one error per secret key holding a value
 /// (or a malformed reference). An absent or null key is fine (the kit has no secret, or gets it another way).
 ///
-/// A key is secret when its schema says `"x-secret": true` itself, in a branch of its `oneOf` / `anyOf` / `allOf`, or
-/// behind its `$ref` (`#/$defs/…`, `#/definitions/…` of the config schema). The walk goes down `properties`,
-/// `additionalProperties` (the keys `properties` does not name), `items`, the branches and the references, along
-/// the values the project gives: at any depth the schema can say it.
+/// A key is secret when its schema says `"x-secret": true` itself, in a branch of its `oneOf` / `anyOf` / `allOf`
+/// (one secret branch makes the whole key secret: the prudent side), or behind its `$ref` (`#/$defs/…`,
+/// `#/definitions/…` of the config schema). The walk goes down `properties`, `additionalProperties` and
+/// `patternProperties` (the keys `properties` does not name; no regular expression here, so such a key is walked
+/// under every pattern: a secret pattern makes it secret, the prudent side too), `items`, the branches and the
+/// references, along the values the project gives: at any depth the schema can say it. Each pair (schema, value) is
+/// walked once: a `$ref` loop, even one that branches, ends at once.
 pub fn check(kit: &str, schema: &Json, given: &Json) -> Vec<Issue> {
     let mut out: Vec<Issue> = Vec::new();
-    walk(kit, schema, schema, given, "", 0, &mut out);
+    let mut walked = Walked::new();
+    let mut w = Walk {
+        kit,
+        root: schema,
+        walked: &mut walked,
+        out: &mut out,
+    };
+    w.walk(schema, given, "", 0);
     // A key reached by two branches is said once.
-    let mut seen = std::collections::BTreeSet::new();
-    out.retain(|i| seen.insert(i.field.clone()));
+    let mut said = std::collections::BTreeSet::new();
+    out.retain(|i| said.insert(i.field.clone()));
     out
 }
 
-/// Deeper than this, a schema is not walked further (a `$ref` cycle, or a schema no reader walks either).
+/// Deeper than this, a schema is not walked further (a schema no reader walks either).
 const MAX_DEPTH: usize = 32;
+
+/// The pairs (schema, value) already walked, by address: both live for the whole check.
+type Walked = std::collections::HashSet<(*const Json, *const Json)>;
 
 /// The schema a `$ref` of the config schema names (`#/$defs/name`, `#/definitions/name`), or the schema itself.
 fn resolved<'a>(root: &'a Json, schema: &'a Json) -> &'a Json {
@@ -106,54 +119,64 @@ fn marks_secret(root: &Json, schema: &Json) -> bool {
     is_secret(schema) || is_secret(s) || branches(root, s).into_iter().any(is_secret)
 }
 
-fn walk(
-    kit: &str,
-    root: &Json,
-    schema: &Json,
-    given: &Json,
-    path: &str,
-    depth: usize,
-    out: &mut Vec<Issue>,
-) {
-    if depth > MAX_DEPTH || given.is_null() {
-        return;
-    }
-    if !path.is_empty() && marks_secret(root, schema) {
-        if reference(given).is_none() {
-            out.push(refused(kit, path, given));
+/// One walk of a kit's config.
+struct Walk<'a> {
+    kit: &'a str,
+    root: &'a Json,
+    walked: &'a mut Walked,
+    out: &'a mut Vec<Issue>,
+}
+
+impl<'a> Walk<'a> {
+    fn walk(&mut self, schema: &'a Json, given: &'a Json, path: &str, depth: usize) {
+        let root = self.root;
+        let target = resolved(root, schema);
+        if depth > MAX_DEPTH
+            || given.is_null()
+            || !self
+                .walked
+                .insert((target as *const Json, given as *const Json))
+        {
+            return;
         }
-        return;
-    }
-    let schema = resolved(root, schema);
-    let child = |k: &str| {
-        if path.is_empty() {
-            k.to_string()
-        } else {
-            format!("{path}.{k}")
+        if !path.is_empty() && marks_secret(root, schema) {
+            if reference(given).is_none() {
+                self.out.push(refused(self.kit, path, given));
+            }
+            return;
         }
-    };
-    if let Some(values) = given.as_object() {
-        let props = schema.get("properties").and_then(Json::as_object);
-        for (k, v) in values {
-            match props.and_then(|p| p.get(k)) {
-                Some(sub) => walk(kit, root, sub, v, &child(k), depth + 1, out),
-                None => {
-                    if let Some(extra) =
-                        schema.get("additionalProperties").filter(|a| a.is_object())
-                    {
-                        walk(kit, root, extra, v, &child(k), depth + 1, out);
-                    }
+        let schema = target;
+        let child = |k: &str| {
+            if path.is_empty() {
+                k.to_string()
+            } else {
+                format!("{path}.{k}")
+            }
+        };
+        if let Some(values) = given.as_object() {
+            let props = schema.get("properties").and_then(Json::as_object);
+            for (k, v) in values {
+                if let Some(sub) = props.and_then(|p| p.get(k)) {
+                    self.walk(sub, v, &child(k), depth + 1);
+                    continue;
+                }
+                if let Some(extra) = schema.get("additionalProperties").filter(|a| a.is_object()) {
+                    self.walk(extra, v, &child(k), depth + 1);
+                }
+                let patterns = schema.get("patternProperties").and_then(Json::as_object);
+                for sub in patterns.into_iter().flat_map(|p| p.values()) {
+                    self.walk(sub, v, &child(k), depth + 1);
                 }
             }
         }
-    }
-    if let (Some(items), Some(values)) = (schema.get("items"), given.as_array()) {
-        for (i, v) in values.iter().enumerate() {
-            walk(kit, root, items, v, &format!("{path}[{i}]"), depth + 1, out);
+        if let (Some(items), Some(values)) = (schema.get("items"), given.as_array()) {
+            for (i, v) in values.iter().enumerate() {
+                self.walk(items, v, &format!("{path}[{i}]"), depth + 1);
+            }
         }
-    }
-    for b in branches(root, schema) {
-        walk(kit, root, b, given, path, depth + 1, out);
+        for b in branches(root, schema) {
+            self.walk(b, given, path, depth + 1);
+        }
     }
 }
 
