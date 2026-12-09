@@ -203,10 +203,15 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
             )));
         }
         ids.push((kind.to_string(), id.clone(), n.path.clone()));
+        // An entry keeps a heading only (a place to arrive at): its pitch and roll are dropped, said. An instance or
+        // an element is an entity of game.engine: its yaw is the heading of the node (`entity_yaw`), and an instance
+        // carries the rest of its transform too (`rotation [x, 0, z]`, `scale`, read by game.engine's
+        // `instance_transform` as the pose of its reflection), so nothing of it is dropped.
         let yaw = n.world.yaw_only();
-        if lowers != "zone" && lowers != "element" && yaw.is_none() {
-            out.issues.push(iss(Issue::warning("rotation_dropped", "game.engine keeps the yaw only: the pitch and roll of this node (or of its parents) are not applied", "rotate the node around Y only, or let a kit that reads full rotations place it")));
+        if lowers == "entry" && yaw.is_none() {
+            out.issues.push(iss(Issue::warning("rotation_dropped", "an entry of game.engine keeps the yaw only: the pitch and roll of this node (or of its parents) are not applied", "rotate the node around Y only")));
         }
+        let heading = n.world.entity_yaw();
         let mut ge = n
             .raw
             .get("kits")
@@ -217,9 +222,6 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
         ge.remove("id");
         match lowers {
             "instance" => {
-                if !n.world.unscaled() {
-                    out.issues.push(iss(Issue::warning("scale_dropped", "game.engine instances have no scale: the scale of this node (or of its parents) is not applied", "size the shape itself (size, radius, height), or scale the model file")));
-                }
                 let mut inst = Map::new();
                 inst.insert("id".into(), json!(id));
                 if !ge.contains_key("archetype") {
@@ -265,8 +267,16 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                     }
                 }
                 inst.insert("at".into(), at(n));
-                if let Some(y) = yaw.filter(|y| *y != 0.0) {
-                    inst.insert("yaw".into(), json!(y));
+                if heading != 0.0 {
+                    inst.insert("yaw".into(), json!(heading));
+                }
+                // The tilt and the scale of the node (or of its parents): the pose game.engine applies after the yaw.
+                // What the author wrote in kits.game.engine (`rotation`, `scale`) is kept over them.
+                if let Some(t) = n.world.tilt_deg() {
+                    inst.entry("rotation").or_insert_with(|| json!(t));
+                }
+                if !n.world.unscaled() {
+                    inst.entry("scale").or_insert_with(|| json!(n.world.scale));
                 }
                 // Collision children (a node type declared `parentCollision`: core.physics's `collision`) make the
                 // node's body, a free shape or a composition: game.engine's automatic solid gives way to them.
@@ -318,8 +328,8 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                     }
                 }
                 inst.insert("at".into(), at(n));
-                if let Some(y) = yaw.filter(|y| *y != 0.0) {
-                    inst.insert("yaw".into(), json!(y));
+                if heading != 0.0 {
+                    inst.insert("yaw".into(), json!(heading));
                 }
                 // The points others hang on (docs/attache-sur-un-os.md), as game.engine reads them on an instance.
                 if let Some(s) = n.raw.get("entity").and_then(|e| e.get("sockets")) {

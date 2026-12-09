@@ -104,6 +104,24 @@ impl Transform {
         Some(2.0 * y.atan2(w))
     }
 
+    /// The yaw in radians an entity of game.engine keeps for this transform: the angle around Y when the rotation is
+    /// around Y only ([`Transform::yaw_only`], unchanged for such nodes), else the Y of the Euler angles
+    /// ([`to_euler_deg`], applied Y, X, Z: the order game.engine applies its `yaw` then its `rotation [x, 0, z]`).
+    pub fn entity_yaw(&self) -> f64 {
+        self.yaw_only()
+            .unwrap_or_else(|| to_euler_deg(self.rotation)[1].to_radians())
+    }
+
+    /// The tilt in degrees `[x, 0, z]` left once [`Transform::entity_yaw`] is taken out, or `None` when the rotation
+    /// is around Y only: what game.engine reads as the `rotation` of an instance (its pose, applied after the yaw).
+    pub fn tilt_deg(&self) -> Option<[f64; 3]> {
+        if self.yaw_only().is_some() {
+            return None;
+        }
+        let [x, _, z] = to_euler_deg(self.rotation);
+        Some([x, 0.0, z])
+    }
+
     /// Whether the scale is 1 on every axis.
     pub fn unscaled(&self) -> bool {
         self.scale.iter().all(|s| (s - 1.0).abs() < 1e-12)
