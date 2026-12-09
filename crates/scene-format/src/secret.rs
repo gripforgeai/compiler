@@ -64,14 +64,19 @@ pub fn suggested_env(kit: &str, path: &str) -> String {
 /// The secret keys of `kit`'s config `given`, checked against its `schema`: one error per secret key holding a value
 /// (or a malformed reference). An absent or null key is fine (the kit has no secret, or gets it another way).
 ///
-/// A key is secret when its schema says `"x-secret": true` itself, in a branch of its `oneOf` / `anyOf` / `allOf`
-/// (one secret branch makes the whole key secret: the prudent side), or behind its `$ref` (`#/$defs/…`,
-/// `#/definitions/…` of the config schema). The walk goes down `properties`, `additionalProperties` and
-/// `patternProperties` (the keys `properties` does not name; no regular expression here, so such a key is walked
-/// under every pattern: a secret pattern makes it secret, the prudent side too), `items`, the branches and the
-/// references, along the values the project gives: at any depth the schema can say it. Each pair (schema, value) is
-/// walked once: a `$ref` loop, even one that branches, ends at once.
+/// A key is secret when its schema says `"x-secret": true` itself, beside or behind its `$ref` (`#/$defs/…`,
+/// `#/definitions/…` of the config schema, a chain of them followed to its end), or in a branch of its `oneOf` /
+/// `anyOf` / `allOf` (one secret branch makes the whole key secret: the prudent side). The walk goes down
+/// `properties`, `additionalProperties` (the keys `properties` does not name), `patternProperties` (every key, under
+/// every pattern: no regular expression here, the prudent side again), `items`, the branches and the references,
+/// along the values the project gives: at any depth the schema can say it. Each pair (schema node, value) is walked
+/// once, `x-secret` read before: a `$ref` loop, even one that branches, ends at once. A kit that declares no secret is
+/// not walked; one that does, with a value deeper than [`MAX_DEPTH`], is refused (`config_secret_unchecked`): never
+/// accepted unread.
 pub fn check(kit: &str, schema: &Json, given: &Json) -> Vec<Issue> {
+    if !declares_secret(schema, 0) {
+        return Vec::new();
+    }
     let mut out: Vec<Issue> = Vec::new();
     let mut walked = Walked::new();
     let mut w = Walk {
@@ -87,36 +92,40 @@ pub fn check(kit: &str, schema: &Json, given: &Json) -> Vec<Issue> {
     out
 }
 
-/// Deeper than this, a schema is not walked further (a schema no reader walks either).
-const MAX_DEPTH: usize = 32;
+/// Deeper than this in the value, a config is not walked further: refused when its kit declares a secret.
+pub const MAX_DEPTH: usize = 64;
 
-/// The pairs (schema, value) already walked, by address: both live for the whole check.
+/// The schema nodes and values already walked, by address: both live for the whole check.
 type Walked = std::collections::HashSet<(*const Json, *const Json)>;
 
-/// The schema a `$ref` of the config schema names (`#/$defs/name`, `#/definitions/name`), or the schema itself.
-fn resolved<'a>(root: &'a Json, schema: &'a Json) -> &'a Json {
-    let target = schema
+/// Whether a schema says `"x-secret": true` anywhere in it.
+fn declares_secret(v: &Json, depth: usize) -> bool {
+    match v {
+        _ if depth > 256 => true,
+        Json::Object(o) => is_secret(v) || o.values().any(|x| declares_secret(x, depth + 1)),
+        Json::Array(a) => a.iter().any(|x| declares_secret(x, depth + 1)),
+        _ => false,
+    }
+}
+
+/// A schema node and the nodes its `$ref` chain names (`#/$defs/name`, `#/definitions/name`), to its end; a node met
+/// twice ends the chain (a loop).
+fn chain<'a>(root: &'a Json, schema: &'a Json) -> Vec<&'a Json> {
+    let mut out = vec![schema];
+    let mut here = schema;
+    while let Some(next) = here
         .get("$ref")
         .and_then(Json::as_str)
         .and_then(|r| r.strip_prefix('#'))
-        .and_then(|pointer| root.pointer(pointer));
-    target.unwrap_or(schema)
-}
-
-/// The branches of a schema (`oneOf`, `anyOf`, `allOf`), each resolved.
-fn branches<'a>(root: &'a Json, schema: &'a Json) -> Vec<&'a Json> {
-    ["oneOf", "anyOf", "allOf"]
-        .iter()
-        .filter_map(|k| schema.get(*k).and_then(Json::as_array))
-        .flatten()
-        .map(|b| resolved(root, b))
-        .collect()
-}
-
-/// Whether a schema marks its value secret: itself, behind its `$ref`, or one of its branches.
-fn marks_secret(root: &Json, schema: &Json) -> bool {
-    let s = resolved(root, schema);
-    is_secret(schema) || is_secret(s) || branches(root, s).into_iter().any(is_secret)
+        .and_then(|pointer| root.pointer(pointer))
+    {
+        if out.iter().any(|s| std::ptr::eq(*s, next)) {
+            break;
+        }
+        out.push(next);
+        here = next;
+    }
+    out
 }
 
 /// One walk of a kit's config.
@@ -129,23 +138,27 @@ struct Walk<'a> {
 
 impl<'a> Walk<'a> {
     fn walk(&mut self, schema: &'a Json, given: &'a Json, path: &str, depth: usize) {
-        let root = self.root;
-        let target = resolved(root, schema);
-        if depth > MAX_DEPTH
-            || given.is_null()
-            || !self
-                .walked
-                .insert((target as *const Json, given as *const Json))
-        {
+        if given.is_null() {
             return;
         }
-        if !path.is_empty() && marks_secret(root, schema) {
+        let nodes = chain(self.root, schema);
+        // x-secret first, on the node, beside its $ref and along the chain: never hidden by a node walked before.
+        if !path.is_empty() && nodes.iter().any(|s| is_secret(s)) {
             if reference(given).is_none() {
                 self.out.push(refused(self.kit, path, given));
             }
             return;
         }
-        let schema = target;
+        if !self
+            .walked
+            .insert((schema as *const Json, given as *const Json))
+        {
+            return;
+        }
+        if depth > MAX_DEPTH {
+            self.out.push(too_deep(self.kit, path));
+            return;
+        }
         let child = |k: &str| {
             if path.is_empty() {
                 k.to_string()
@@ -153,31 +166,50 @@ impl<'a> Walk<'a> {
                 format!("{path}.{k}")
             }
         };
-        if let Some(values) = given.as_object() {
-            let props = schema.get("properties").and_then(Json::as_object);
-            for (k, v) in values {
-                if let Some(sub) = props.and_then(|p| p.get(k)) {
-                    self.walk(sub, v, &child(k), depth + 1);
-                    continue;
-                }
-                if let Some(extra) = schema.get("additionalProperties").filter(|a| a.is_object()) {
-                    self.walk(extra, v, &child(k), depth + 1);
-                }
-                let patterns = schema.get("patternProperties").and_then(Json::as_object);
-                for sub in patterns.into_iter().flat_map(|p| p.values()) {
-                    self.walk(sub, v, &child(k), depth + 1);
+        for s in nodes {
+            if let Some(values) = given.as_object() {
+                let props = s.get("properties").and_then(Json::as_object);
+                let patterns = s.get("patternProperties").and_then(Json::as_object);
+                for (k, v) in values {
+                    match props.and_then(|p| p.get(k)) {
+                        Some(sub) => self.walk(sub, v, &child(k), depth + 1),
+                        None => {
+                            if let Some(extra) =
+                                s.get("additionalProperties").filter(|a| a.is_object())
+                            {
+                                self.walk(extra, v, &child(k), depth + 1);
+                            }
+                        }
+                    }
+                    for sub in patterns.into_iter().flat_map(|p| p.values()) {
+                        self.walk(sub, v, &child(k), depth + 1);
+                    }
                 }
             }
-        }
-        if let (Some(items), Some(values)) = (schema.get("items"), given.as_array()) {
-            for (i, v) in values.iter().enumerate() {
-                self.walk(items, v, &format!("{path}[{i}]"), depth + 1);
+            if let (Some(items), Some(values)) = (s.get("items"), given.as_array()) {
+                for (i, v) in values.iter().enumerate() {
+                    self.walk(items, v, &format!("{path}[{i}]"), depth + 1);
+                }
             }
-        }
-        for b in branches(root, schema) {
-            self.walk(b, given, path, depth + 1);
+            for k in ["oneOf", "anyOf", "allOf"] {
+                for b in s.get(k).and_then(Json::as_array).into_iter().flatten() {
+                    self.walk(b, given, path, depth);
+                }
+            }
         }
     }
+}
+
+/// The error for a value deeper than the walk goes, in the config of a kit that declares a secret.
+fn too_deep(kit: &str, path: &str) -> Issue {
+    Issue::error(
+        "config_secret_unchecked",
+        format!(
+            "{kit}: config {path} is deeper than {MAX_DEPTH} levels: the secret keys (x-secret) of {kit} cannot be checked there"
+        ),
+        format!("write {path} with at most {MAX_DEPTH} levels"),
+    )
+    .at("", &format!("installed.{kit}.config.{path}"))
 }
 
 /// The error for a secret key that holds something else than a reference; what it holds is described by its kind
