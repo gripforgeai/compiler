@@ -17,6 +17,22 @@
   config of a kit with one is the warning `config_secret_unchecked` (never promoted either). A secret key is no longer said `config_invalid` (its type is not the question). The reference reader of the
   kits repository runs the same function (pin to raise there, its twin).
 
+- **A tilted or scaled instance keeps its whole transform** (change of the project FORMAT, decided by Damien 09/12; the
+  post `engine-decor` of game.engine's demo in the kits repository, red since 22/11). The lowering
+  (`crates/scene-format/src/lower.rs`) gave a model or shape node whose rotation is not around Y alone no yaw, no
+  tilt and no scale (`rotation_dropped`, `scale_dropped`), when game.engine reads them on an instance
+  (`instance_transform`: `yaw`, `rotation [x, y, z]` in degrees, `scale`). Now:
+  - `yaw` is the heading of the node (`math::Transform::entity_yaw`: the angle around Y as before when the rotation is
+    around Y only, else the Y of the Euler angles, applied Y, X, Z like game.engine); an element gets it too;
+  - `rotation` is the tilt left `[x, 0, z]` (`Transform::tilt_deg`), only when there is one;
+  - `scale` is `[x, y, z]` of the node (and its parents), only when it is not 1;
+  - a `rotation` or a `scale` written in the node's `kits.game.engine` section is kept over them.
+  - **Retired for instances: `rotation_dropped` and `scale_dropped`** (`scale_dropped` is gone, an element has no
+    model to scale). An entry keeps its yaw alone: a tilted entry still says `rotation_dropped`.
+  - **What changes for a project already built**: a node turned around Y only, unscaled, lowers byte for byte the
+    same; a tilted or scaled instance, refused by the strict build until now (promoted warning), is built and drawn
+    tilted and scaled. The kits repository raises its pin (twin PR).
+
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two
   embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's
   config that names an asset without `file` get the project's folder of that asset (`.build/hud/<id>/`, then `hud/<id>/`
