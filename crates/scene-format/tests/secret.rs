@@ -1,0 +1,104 @@
+//! A secret config key (`"x-secret": true` in a kit's configSchema): never a value in project.gripforge, only a
+//! reference the server reads at launch (`{ "env": "GF_…" }`). Refused as an error, never a warning (Q15 = A of
+//! module-kits docs/design/sides.md), and the value is never written in the issue.
+
+use gripforge_scene_format::{project, Registry};
+use serde_json::{json, Value as Json};
+
+const FAKE: &str = "not-a-real-key-only-a-test-value";
+
+fn reg() -> Registry {
+    let mut reg = Registry::base();
+    reg.add_kit_api(&json!({ "id": "core.net", "configSchema": { "type": "object", "additionalProperties": false,
+        "properties": {
+            "port": { "type": "integer", "default": 27015 },
+            "ticketKey": { "x-secret": true, "oneOf": [
+                { "type": "string", "maxLength": 64 },
+                { "type": "object", "required": ["env"], "additionalProperties": false,
+                  "properties": { "env": { "type": "string" } } } ] },
+            "launch": { "type": ["object", "null"], "properties": {
+                "ticketKey": { "x-secret": true, "type": ["string", "object"] } } } } } }));
+    reg
+}
+
+fn issues(config: Json) -> Vec<gripforge_scene_format::Issue> {
+    let p = json!({ "id": "t",
+        "installed": [{ "id": "game.engine" }, { "id": "core.net", "config": config }],
+        "data": { "scenes": [{ "id": "a", "role": "level", "nodes": [] }] } });
+    let none = |_: &str| None;
+    project::validate_project(&p, &none, &reg())
+}
+
+fn secret_issues(config: Json) -> Vec<gripforge_scene_format::Issue> {
+    issues(config)
+        .into_iter()
+        .filter(|i| i.code == "config_secret_inline")
+        .collect()
+}
+
+#[test]
+fn a_secret_written_in_the_project_is_an_error_that_names_the_kit_the_key_and_the_reference_to_write(
+) {
+    let got = secret_issues(json!({ "ticketKey": FAKE, "port": 7777 }));
+    assert_eq!(got.len(), 1, "{got:?}");
+    let i = &got[0];
+    assert!(i.is_error(), "{i:?}");
+    assert_eq!(i.field, "installed.core.net.config.ticketKey");
+    assert!(
+        i.message.contains("core.net") && i.message.contains("ticketKey"),
+        "{i:?}"
+    );
+    assert!(
+        i.fix.contains("{ \"env\": \"GF_CORE_NET_TICKET_KEY\" }"),
+        "{i:?}"
+    );
+    for text in [&i.message, &i.fix] {
+        assert!(!text.contains(FAKE), "the value leaks in the issue: {i:?}");
+    }
+}
+
+#[test]
+fn a_reference_to_an_environment_variable_is_accepted_and_not_said_of_the_wrong_type() {
+    let all = issues(json!({ "ticketKey": { "env": "GF_TICKET_KEY" } }));
+    assert!(
+        !all.iter().any(|i| i.field.ends_with("ticketKey")),
+        "{all:?}"
+    );
+    assert!(issues(json!({ "ticketKey": null }))
+        .iter()
+        .all(|i| !i.is_error()));
+    assert!(issues(json!({})).iter().all(|i| !i.is_error()));
+}
+
+#[test]
+fn a_malformed_reference_is_refused_too() {
+    for bad in [
+        json!({ "env": "" }),
+        json!({ "env": "gf ticket" }),
+        json!({ "env": 3 }),
+        json!({ "env": "GF_TICKET_KEY", "value": FAKE }),
+        json!({ "file": "/etc/key" }),
+        json!(42),
+        json!([FAKE]),
+    ] {
+        let got = secret_issues(json!({ "ticketKey": bad.clone() }));
+        assert_eq!(got.len(), 1, "{bad}: {got:?}");
+        assert!(got[0].is_error());
+        assert!(
+            !got[0].message.contains(FAKE) && !got[0].fix.contains(FAKE),
+            "{got:?}"
+        );
+    }
+}
+
+#[test]
+fn a_secret_inside_an_object_key_is_refused_at_its_own_path() {
+    let got = secret_issues(json!({ "launch": { "match": "m1", "ticketKey": FAKE } }));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].field, "installed.core.net.config.launch.ticketKey");
+    assert!(secret_issues(
+        json!({ "launch": { "match": "m1", "ticketKey": { "env": "GF_KEY" } } })
+    )
+    .is_empty());
+    assert!(secret_issues(json!({ "launch": null })).is_empty());
+}
