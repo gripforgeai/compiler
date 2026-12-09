@@ -72,9 +72,15 @@ fn the_yaw_of_an_entity_and_the_tilt_left_split_a_full_rotation() {
     let t = Transform::local([0.0; 3], [12.0, 30.0, 18.0], [1.0; 3]);
     assert!((t.entity_yaw() - 30f64.to_radians()).abs() < 1e-12);
     let [x, y, z] = t.tilt_deg().expect("tilted");
-    assert!((x - 12.0).abs() < 1e-9 && y == 0.0 && (z - 18.0).abs() < 1e-9, "{x} {y} {z}");
+    assert!(
+        (x - 12.0).abs() < 1e-9 && y == 0.0 && (z - 18.0).abs() < 1e-9,
+        "{x} {y} {z}"
+    );
     // The yaw then the tilt (the order game.engine applies them) give the rotation back.
-    let back = mul(from_euler_deg([0.0, 30.0, 0.0]), from_euler_deg([x, 0.0, z]));
+    let back = mul(
+        from_euler_deg([0.0, 30.0, 0.0]),
+        from_euler_deg([x, 0.0, z]),
+    );
     for (a, b) in back.iter().zip(t.rotation) {
         assert!((a - b).abs() < 1e-12, "{back:?} != {:?}", t.rotation);
     }
