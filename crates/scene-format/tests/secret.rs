@@ -102,3 +102,46 @@ fn a_secret_inside_an_object_key_is_refused_at_its_own_path() {
     .is_empty());
     assert!(secret_issues(json!({ "launch": null })).is_empty());
 }
+
+/// `x-secret` where a schema can put it: a branch of `oneOf` / `anyOf` / `allOf`, behind a `$ref` to `$defs`, under
+/// `additionalProperties`, in the `items` of an array of objects. Each written value is refused at its own path.
+#[test]
+fn a_secret_is_seen_wherever_the_schema_puts_it() {
+    let mut reg = Registry::base();
+    reg.add_kit_api(&json!({ "id": "test.deep", "configSchema": { "type": "object",
+        "$defs": { "key": { "type": "string", "x-secret": true } },
+        "properties": {
+            "branch": { "oneOf": [ { "type": "string", "x-secret": true }, { "type": "object" } ] },
+            "any": { "anyOf": [ { "type": "object", "properties": { "pw": { "x-secret": true } } } ] },
+            "all": { "allOf": [ { "type": "object", "properties": { "pw": { "x-secret": true } } } ] },
+            "byRef": { "$ref": "#/$defs/key" },
+            "tokens": { "type": "object", "properties": { "open": { "type": "string" } },
+                        "additionalProperties": { "type": "string", "x-secret": true } },
+            "list": { "type": "array", "items": { "type": "object", "properties": { "pw": { "$ref": "#/$defs/key" } } } } } } }));
+    let p = json!({ "id": "t",
+        "installed": [{ "id": "game.engine" }, { "id": "test.deep", "config": {
+            "branch": FAKE, "any": { "pw": FAKE }, "all": { "pw": FAKE }, "byRef": FAKE,
+            "tokens": { "open": "fine", "service": FAKE, "other": { "env": "GF_OTHER" } },
+            "list": [{ "pw": { "env": "GF_LIST" } }, { "pw": FAKE }] } }],
+        "data": { "scenes": [{ "id": "a", "role": "level", "nodes": [] }] } });
+    let none = |_: &str| None;
+    let mut got: Vec<String> = project::validate_project(&p, &none, &reg)
+        .into_iter()
+        .filter(|i| i.code == "config_secret_inline")
+        .inspect(|i| assert!(!i.message.contains(FAKE) && !i.fix.contains(FAKE), "{i:?}"))
+        .map(|i| i.field)
+        .collect();
+    got.sort();
+    let at = |k: &str| format!("installed.test.deep.config.{k}");
+    assert_eq!(
+        got,
+        [
+            at("all.pw"),
+            at("any.pw"),
+            at("branch"),
+            at("byRef"),
+            at("list[1].pw"),
+            at("tokens.service")
+        ]
+    );
+}
