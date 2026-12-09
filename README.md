@@ -238,6 +238,16 @@ error section_field_unknown — project.gripforge › scene level › property k
 error prop_out_of_range — project.gripforge › scene level › property kits.core.light.exposure: … Expected: …
 ```
 
+**No secret in the project.** A key of a kit's config that the kit declares secret (`"x-secret": true` in the
+`configSchema` of its `kit.api.json`, at any depth) holds only a reference, the name of an environment variable the
+server reads at launch: `"ticketKey": { "env": "GF_TICKET_KEY" }`. Any other value (the key itself, an object, a
+malformed name) is the error `config_secret_inline`, never a warning, in `--check`, `--resolve` and the build: the
+project goes whole into every package. The message names the kit and the key, never the value:
+
+```text
+error config_secret_inline — project.gripforge › property installed.core.net.config.ticketKey: core.net: config ticketKey is a secret (x-secret) and holds a value written in the project: … Expected: write "ticketKey": { "env": "GF_CORE_NET_TICKET_KEY" } and give the value to the server at launch …
+```
+
 `$schema` at the head of a project or of a scene file (the path of the published schema, for the editors) is accepted:
 kept as written, never read, never an error.
 
@@ -254,6 +264,7 @@ kept as written, never read, never an error.
 | `source_missing`, `source_outside`, `source_duplicate`, `source_not_rust`, `sources_invalid`, `source_name_invalid`, `source_unreadable`, `source_mod_undeclared` | a file of `sources` that cannot be a module of game.main ([the table](docs/sources.md#errors)) |
 | `sources_module_missing`, `sources_module_ambiguous` | no source declares the module of the game (`pub struct X;` + `impl KitModule for X`), or several |
 | `source_undeclared` (warning) | a `.rs` beside the project that `sources` does not list: not compiled |
+| `config_secret_inline` | a secret key of a kit's config (`x-secret`) holds anything but `{ "env": "<VARIABLE>" }` |
 | the codes of the project format | `section_field_unknown`, `prop_invalid`, `prop_out_of_range`, `scene_unknown`, `scene_file_missing`, `scene_cycle`, `scene_empty`, `section_not_read`, `requires_unused`, `kit_required`, `kit_compiler`, `name_duplicate`, `node_type_unknown`… |
 
 ## Develop

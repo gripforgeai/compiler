@@ -2,6 +2,15 @@
 
 ## [Unreleased] (0.1.2)
 
+- **No secret in project.gripforge** (module-kits docs/design/sides.md § 3.3, step 9, decision Q15 = A of Damien:
+  refused, not warned). A kit marks a key of its `configSchema` secret with `"x-secret": true` (name to be validated);
+  such a key holds only a reference, `{ "env": "<VARIABLE>" }` (one key, a name in `[A-Z_][A-Z0-9_]*`), that the
+  server reads at launch. Anything else is the new error `config_secret_inline` of the common validator
+  (`crates/scene-format/src/secret.rs`, called by `registry::check_config`): `--check`, `--resolve` and the build
+  refuse the project, the message names the kit, the key and the variable to write (`GF_<KIT>_<KEY>`), never the
+  value. A secret key is no longer said `config_invalid` (its type is not the question). The reference reader of the
+  kits repository runs the same function (pin to raise there, its twin).
+
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two
   embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's
   config that names an asset without `file` get the project's folder of that asset (`.build/hud/<id>/`, then `hud/<id>/`
