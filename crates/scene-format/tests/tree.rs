@@ -91,6 +91,17 @@ fn the_yaw_of_an_entity_and_the_tilt_left_split_a_full_rotation() {
 }
 
 #[test]
+fn the_euler_angles_of_a_rotation_pitched_by_ninety_degrees_give_it_back() {
+    use gripforge_scene_format::math::{from_euler_deg, to_euler_deg};
+    for e in [[90.0, 30.0, 0.0], [90.0, 0.0, 30.0], [-90.0, 45.0, 10.0], [90.0, -120.0, 40.0]] {
+        let q = from_euler_deg(e);
+        let back = from_euler_deg(to_euler_deg(q));
+        let dot: f64 = q.iter().zip(back).map(|(a, b)| a * b).sum();
+        assert!((dot.abs() - 1.0).abs() < 1e-9, "{e:?} -> {:?}", to_euler_deg(q));
+    }
+}
+
+#[test]
 fn a_sub_scene_is_instanced_with_its_overrides() {
     let shelf = json!({ "nodes": [
         { "name": "Book1", "type": "shape" },
