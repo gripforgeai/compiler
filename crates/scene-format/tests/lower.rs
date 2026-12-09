@@ -169,6 +169,59 @@ fn the_rotation_and_the_scale_written_in_the_section_of_game_engine_win() {
 }
 
 #[test]
+fn a_node_pitched_by_ninety_degrees_keeps_its_heading_and_its_tilt() {
+    // Gimbal lock: at a pitch of ±90° the yaw and the roll turn around the same axis; the roll is 0 and the yaw takes
+    // the rest. Each case: the node's rotation, the yaw (degrees) and the tilt game.engine must get.
+    for (rotation, yaw, tilt) in [
+        ([90.0, 30.0, 0.0], 30.0, [90.0, 0.0, 0.0]),
+        ([90.0, 0.0, 30.0], -30.0, [90.0, 0.0, 0.0]),
+        ([-90.0, 45.0, 10.0], 55.0, [-90.0, 0.0, 0.0]),
+    ] {
+        let (inst, _) = lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": rotation }));
+        near(&inst["yaw"], f64::to_radians(yaw), &format!("yaw of {rotation:?}"));
+        for i in 0..3 {
+            near(&inst["rotation"][i], tilt[i], &format!("rotation[{i}] of {rotation:?}"));
+        }
+    }
+}
+
+#[test]
+fn the_tilt_of_an_instance_carries_no_float_noise() {
+    // rotation [0, 30, 18]: the pitch comes back as -7.95e-16 before rounding; game.engine is given 0.
+    let (inst, _) = lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": [0, 30, 18] }));
+    assert_eq!(inst["rotation"][0], json!(0.0), "{inst}");
+    assert_eq!(inst["rotation"][2], json!(18.0), "{inst}");
+}
+
+#[test]
+fn a_scale_zero_or_negative_is_not_given_to_game_engine_and_is_said() {
+    // game.engine refuses it (transform_invalid): the lowering leaves it out and says so, as before.
+    for scale in [json!([-1, 1, 1]), json!([1, 0, 1])] {
+        let (inst, codes) = lowered_instance(json!({ "name": "Box", "type": "shape", "scale": scale }));
+        assert!(inst.get("scale").is_none(), "{scale}: {inst}");
+        assert!(codes.contains(&"scale_dropped"), "{scale}: {codes:?}");
+    }
+}
+
+#[test]
+fn the_body_of_a_tilted_or_scaled_instance_is_said_upright() {
+    // game.engine poses the solid of an instance upright and at its size, only its look is tilted and scaled: said,
+    // unless its collision nodes make its body or it has no solid.
+    for node in [
+        json!({ "name": "Box", "type": "shape", "rotation": [20, 0, 0] }),
+        json!({ "name": "Box", "type": "shape", "scale": 2 }),
+    ] {
+        let (_, codes) = lowered_instance(node.clone());
+        assert!(codes.contains(&"solid_not_posed"), "{node}: {codes:?}");
+    }
+    let (_, codes) = lowered_instance(json!({ "name": "Box", "type": "shape", "scale": 2,
+        "kits": { "game.engine": { "set": { "solid": false } } } }));
+    assert!(!codes.contains(&"solid_not_posed"), "no solid: {codes:?}");
+    let (_, codes) = lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": [0, 45, 0] }));
+    assert!(!codes.contains(&"solid_not_posed"), "a yaw only: {codes:?}");
+}
+
+#[test]
 fn version_ranges() {
     for (v, r, ok) in [
         ("1.22.0", "^1", true),
