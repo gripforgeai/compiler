@@ -145,3 +145,71 @@ fn a_secret_is_seen_wherever_the_schema_puts_it() {
         ]
     );
 }
+
+/// A `$ref` loop that branches (`$defs.fan = { anyOf: [3 × { $ref fan }] }`) is walked once per schema and value, never
+/// 3^depth times: the check of a project ends at once, and a secret beside the loop is still seen.
+#[test]
+fn a_branching_ref_loop_is_walked_once_and_ends_at_once() {
+    let mut reg = Registry::base();
+    reg.add_kit_api(&json!({ "id": "test.loop", "configSchema": { "type": "object",
+        "$defs": { "fan": { "type": "object",
+            "properties": { "pw": { "x-secret": true }, "next": { "$ref": "#/$defs/fan" } },
+            "anyOf": [ { "$ref": "#/$defs/fan" }, { "$ref": "#/$defs/fan" }, { "$ref": "#/$defs/fan" } ] } },
+        "properties": { "tree": { "$ref": "#/$defs/fan" } } } }));
+    let mut tree = json!({ "pw": FAKE });
+    for _ in 0..40 {
+        tree = json!({ "next": tree });
+    }
+    let p = json!({ "id": "t",
+        "installed": [{ "id": "game.engine" }, { "id": "test.loop", "config": { "tree": tree } }],
+        "data": { "scenes": [{ "id": "a", "role": "level", "nodes": [] }] } });
+    let none = |_: &str| None;
+    let t = std::time::Instant::now();
+    let got: Vec<String> = project::validate_project(&p, &none, &reg)
+        .into_iter()
+        .filter(|i| i.code == "config_secret_inline")
+        .map(|i| i.field)
+        .collect();
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        t.elapsed()
+    );
+    // Deeper than the walk goes (MAX_DEPTH), nothing is said; the key up to there is.
+    assert!(got.len() <= 1, "{got:?}");
+    let mut shallow = json!({ "pw": FAKE });
+    for _ in 0..5 {
+        shallow = json!({ "next": shallow });
+    }
+    let p = json!({ "id": "t",
+        "installed": [{ "id": "game.engine" }, { "id": "test.loop", "config": { "tree": shallow } }],
+        "data": { "scenes": [{ "id": "a", "role": "level", "nodes": [] }] } });
+    let got: Vec<String> = project::validate_project(&p, &none, &reg)
+        .into_iter()
+        .filter(|i| i.code == "config_secret_inline")
+        .map(|i| i.field)
+        .collect();
+    assert_eq!(
+        got,
+        ["installed.test.loop.config.tree.next.next.next.next.next.pw"]
+    );
+}
+
+/// `patternProperties`: the walk knows no regular expression, so a key that `properties` does not name is walked under
+/// every pattern's schema (prudent: a secret pattern makes such a key secret).
+#[test]
+fn a_secret_under_pattern_properties_is_refused() {
+    let mut reg = Registry::base();
+    reg.add_kit_api(&json!({ "id": "test.pat", "configSchema": { "type": "object",
+        "properties": { "keys": { "type": "object", "patternProperties": { "^k_": { "type": "string", "x-secret": true } } } } } }));
+    let p = json!({ "id": "t",
+        "installed": [{ "id": "game.engine" }, { "id": "test.pat", "config": { "keys": { "k_a": FAKE } } }],
+        "data": { "scenes": [{ "id": "a", "role": "level", "nodes": [] }] } });
+    let none = |_: &str| None;
+    let got: Vec<String> = project::validate_project(&p, &none, &reg)
+        .into_iter()
+        .filter(|i| i.code == "config_secret_inline")
+        .map(|i| i.field)
+        .collect();
+    assert_eq!(got, ["installed.test.pat.config.keys.k_a"]);
+}
