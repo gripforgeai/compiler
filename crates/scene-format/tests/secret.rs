@@ -175,8 +175,9 @@ fn a_branching_ref_loop_is_walked_once_and_ends_at_once() {
         "{:?}",
         t.elapsed()
     );
-    // Deeper than the walk goes (MAX_DEPTH), nothing is said; the key up to there is.
-    assert!(got.len() <= 1, "{got:?}");
+    // 40 levels down, the secret is still seen.
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].ends_with(".pw"), "{got:?}");
     let mut shallow = json!({ "pw": FAKE });
     for _ in 0..5 {
         shallow = json!({ "next": shallow });
@@ -212,4 +213,89 @@ fn a_secret_under_pattern_properties_is_refused() {
         .map(|i| i.field)
         .collect();
     assert_eq!(got, ["installed.test.pat.config.keys.k_a"]);
+}
+
+fn secret_fields(api: Json, config: Json) -> Vec<(String, &'static str)> {
+    let mut reg = Registry::base();
+    let id = api["id"].as_str().unwrap().to_string();
+    reg.add_kit_api(&api);
+    let p = json!({ "id": "t",
+        "installed": [{ "id": "game.engine" }, { "id": id, "config": config }],
+        "data": { "scenes": [{ "id": "a", "role": "level", "nodes": [] }] } });
+    let none = |_: &str| None;
+    let mut got: Vec<(String, &'static str)> = project::validate_project(&p, &none, &reg)
+        .into_iter()
+        .filter(|i| i.code.starts_with("config_secret"))
+        .inspect(|i| assert!(!i.message.contains(FAKE) && !i.fix.contains(FAKE), "{i:?}"))
+        .map(|i| (i.field, i.code))
+        .collect();
+    got.sort();
+    got
+}
+
+/// A chain of `$ref` (c1 → c2 → c3, `x-secret` on c3) is followed to its end.
+#[test]
+fn a_chain_of_refs_is_followed_to_its_end() {
+    let api = json!({ "id": "test.chain", "configSchema": { "type": "object",
+        "$defs": { "c1": { "$ref": "#/$defs/c2" }, "c2": { "$ref": "#/$defs/c3" }, "c3": { "type": "string", "x-secret": true } },
+        "properties": { "key": { "$ref": "#/$defs/c1" } } } });
+    assert_eq!(
+        secret_fields(api, json!({ "key": FAKE })),
+        [(
+            "installed.test.chain.config.key".to_string(),
+            "config_secret_inline"
+        )]
+    );
+}
+
+/// `x-secret` written beside a `$ref` is read, even when the target was already walked for the same value through
+/// another branch.
+#[test]
+fn a_secret_beside_a_ref_is_read_even_after_its_target_was_walked() {
+    let api = json!({ "id": "test.beside", "configSchema": { "type": "object",
+        "$defs": { "plain": { "type": "string" } },
+        "properties": { "key": { "anyOf": [ { "$ref": "#/$defs/plain" }, { "$ref": "#/$defs/plain", "x-secret": true } ] } } } });
+    assert_eq!(
+        secret_fields(api, json!({ "key": FAKE })),
+        [(
+            "installed.test.beside.config.key".to_string(),
+            "config_secret_inline"
+        )]
+    );
+}
+
+/// A key named in `properties` also takes the schemas of `patternProperties` (JSON Schema: both apply; with no regular
+/// expression, every pattern: the prudent side).
+#[test]
+fn a_pattern_applies_to_a_key_named_in_properties_too() {
+    let api = json!({ "id": "test.both", "configSchema": { "type": "object",
+        "properties": { "key1": { "type": "string" } },
+        "patternProperties": { "^key": { "x-secret": true } } } });
+    assert_eq!(
+        secret_fields(api, json!({ "key1": FAKE })),
+        [(
+            "installed.test.both.config.key1".to_string(),
+            "config_secret_inline"
+        )]
+    );
+}
+
+/// Deeper than the walk goes, a config of a kit that declares a secret is refused with a named error, never accepted
+/// in silence; a kit that declares no secret is not walked at all.
+#[test]
+fn a_config_too_deep_to_be_checked_is_refused_when_the_kit_declares_a_secret() {
+    let schema = |secret: bool| {
+        json!({ "id": "test.depth", "configSchema": { "type": "object",
+        "$defs": { "node": { "type": "object", "properties": {
+            "pw": { "type": "string", "x-secret": secret }, "next": { "$ref": "#/$defs/node" } } } },
+        "properties": { "tree": { "$ref": "#/$defs/node" } } } })
+    };
+    let mut tree = json!({ "leaf": true });
+    for _ in 0..300 {
+        tree = json!({ "next": tree });
+    }
+    let got = secret_fields(schema(true), json!({ "tree": tree.clone() }));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].1, "config_secret_unchecked");
+    assert!(secret_fields(schema(false), json!({ "tree": tree })).is_empty());
 }
