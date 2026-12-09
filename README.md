@@ -239,10 +239,13 @@ error prop_out_of_range — project.gripforge › scene level › property kits.
 ```
 
 **No secret in the project.** A key of a kit's config that the kit declares secret (`"x-secret": true` in the
-`configSchema` of its `kit.api.json`, at any depth) holds only a reference, the name of an environment variable the
+`configSchema` of its `kit.api.json`, at any depth: under `properties`, `additionalProperties`, `items`, in a branch of
+`oneOf` / `anyOf` / `allOf`, behind a `$ref`) holds only a reference, the name of an environment variable the
 server reads at launch: `"ticketKey": { "env": "GF_TICKET_KEY" }`. Any other value (the key itself, an object, a
 malformed name) is the error `config_secret_inline`, never a warning, in `--check`, `--resolve` and the build: the
-project goes whole into every package. The message names the kit and the key, never the value:
+project goes whole into every package. The message of the issue names the kit and the key, never the value; no
+`game.json` is written. `--resolve` still answers the project it read (`project`, the user's own file, as written),
+value included: it is a reading of the file, never a package.
 
 ```text
 error config_secret_inline — project.gripforge › property installed.core.net.config.ticketKey: core.net: config ticketKey is a secret (x-secret) and holds a value written in the project: … Expected: write "ticketKey": { "env": "GF_CORE_NET_TICKET_KEY" } and give the value to the server at launch …

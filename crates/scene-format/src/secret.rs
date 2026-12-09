@@ -1,5 +1,5 @@
 //! The secret keys of a kit's config: a key whose schema says `"x-secret": true` (in the `configSchema` of the
-//! kit.api.json, at any depth of `properties` or `items`) never holds its value in project.gripforge, which goes whole
+//! kit.api.json, at any depth: see [`check`]) never holds its value in project.gripforge, which goes whole
 //! into every package. It holds only a **reference** the server resolves at launch: `{ "env": "GF_TICKET_KEY" }`, the
 //! name of an environment variable (module-kits docs/design/sides.md § 3.3, decision Q15 = A: refused, not warned).
 //!
@@ -63,44 +63,97 @@ pub fn suggested_env(kit: &str, path: &str) -> String {
 
 /// The secret keys of `kit`'s config `given`, checked against its `schema`: one error per secret key holding a value
 /// (or a malformed reference). An absent or null key is fine (the kit has no secret, or gets it another way).
+///
+/// A key is secret when its schema says `"x-secret": true` itself, in a branch of its `oneOf` / `anyOf` / `allOf`, or
+/// behind its `$ref` (`#/$defs/…`, `#/definitions/…` of the config schema). The walk goes down `properties`,
+/// `additionalProperties` (the keys `properties` does not name), `items`, the branches and the references, along
+/// the values the project gives: at any depth the schema can say it.
 pub fn check(kit: &str, schema: &Json, given: &Json) -> Vec<Issue> {
-    let mut out = Vec::new();
-    walk(kit, schema, given, "", &mut out);
+    let mut out: Vec<Issue> = Vec::new();
+    walk(kit, schema, schema, given, "", 0, &mut out);
+    // A key reached by two branches is said once.
+    let mut seen = std::collections::BTreeSet::new();
+    out.retain(|i| seen.insert(i.field.clone()));
     out
 }
 
-fn walk(kit: &str, schema: &Json, given: &Json, path: &str, out: &mut Vec<Issue>) {
-    if let (Some(props), Some(values)) = (
-        schema.get("properties").and_then(Json::as_object),
-        given.as_object(),
-    ) {
-        for (k, sub) in props {
-            let Some(v) = values.get(k) else { continue };
-            let here = if path.is_empty() {
-                k.clone()
-            } else {
-                format!("{path}.{k}")
-            };
-            if is_secret(sub) {
-                if !v.is_null() && reference(v).is_none() {
-                    out.push(refused(kit, &here, v));
+/// Deeper than this, a schema is not walked further (a `$ref` cycle, or a schema no reader walks either).
+const MAX_DEPTH: usize = 32;
+
+/// The schema a `$ref` of the config schema names (`#/$defs/name`, `#/definitions/name`), or the schema itself.
+fn resolved<'a>(root: &'a Json, schema: &'a Json) -> &'a Json {
+    let target = schema
+        .get("$ref")
+        .and_then(Json::as_str)
+        .and_then(|r| r.strip_prefix('#'))
+        .and_then(|pointer| root.pointer(pointer));
+    target.unwrap_or(schema)
+}
+
+/// The branches of a schema (`oneOf`, `anyOf`, `allOf`), each resolved.
+fn branches<'a>(root: &'a Json, schema: &'a Json) -> Vec<&'a Json> {
+    ["oneOf", "anyOf", "allOf"]
+        .iter()
+        .filter_map(|k| schema.get(*k).and_then(Json::as_array))
+        .flatten()
+        .map(|b| resolved(root, b))
+        .collect()
+}
+
+/// Whether a schema marks its value secret: itself, behind its `$ref`, or one of its branches.
+fn marks_secret(root: &Json, schema: &Json) -> bool {
+    let s = resolved(root, schema);
+    is_secret(schema) || is_secret(s) || branches(root, s).into_iter().any(is_secret)
+}
+
+fn walk(
+    kit: &str,
+    root: &Json,
+    schema: &Json,
+    given: &Json,
+    path: &str,
+    depth: usize,
+    out: &mut Vec<Issue>,
+) {
+    if depth > MAX_DEPTH || given.is_null() {
+        return;
+    }
+    if !path.is_empty() && marks_secret(root, schema) {
+        if reference(given).is_none() {
+            out.push(refused(kit, path, given));
+        }
+        return;
+    }
+    let schema = resolved(root, schema);
+    let child = |k: &str| {
+        if path.is_empty() {
+            k.to_string()
+        } else {
+            format!("{path}.{k}")
+        }
+    };
+    if let Some(values) = given.as_object() {
+        let props = schema.get("properties").and_then(Json::as_object);
+        for (k, v) in values {
+            match props.and_then(|p| p.get(k)) {
+                Some(sub) => walk(kit, root, sub, v, &child(k), depth + 1, out),
+                None => {
+                    if let Some(extra) =
+                        schema.get("additionalProperties").filter(|a| a.is_object())
+                    {
+                        walk(kit, root, extra, v, &child(k), depth + 1, out);
+                    }
                 }
-            } else {
-                walk(kit, sub, v, &here, out);
             }
         }
     }
     if let (Some(items), Some(values)) = (schema.get("items"), given.as_array()) {
         for (i, v) in values.iter().enumerate() {
-            let here = format!("{path}[{i}]");
-            if is_secret(items) {
-                if !v.is_null() && reference(v).is_none() {
-                    out.push(refused(kit, &here, v));
-                }
-            } else {
-                walk(kit, items, v, &here, out);
-            }
+            walk(kit, root, items, v, &format!("{path}[{i}]"), depth + 1, out);
         }
+    }
+    for b in branches(root, schema) {
+        walk(kit, root, b, given, path, depth + 1, out);
     }
 }
 
