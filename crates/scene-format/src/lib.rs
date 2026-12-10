@@ -16,6 +16,7 @@
 //! - [`include`]: the project resolved first: its included `.gripforge` files, its nodes' variables, its `$var`.
 //! - [`kits`]: the kits a game starts with, checked against what each needs for its target (`kit_required`, one error
 //!   naming every lack): the one check of the gateways, dev.builder and the build.
+//! - [`secret`]: the secret keys of a kit's config (`x-secret`): only a reference `{ "env": … }`, never a value.
 //! - [`project`]: the project file checked as a whole, and packed into the `game.json` envelope of the development mode.
 //! - [`ops`]: the edit commands of the site's scene patch (`insert`, `remove`, `transform`, `replace`, `update`) and
 //!   the debugging editor's file of patches, applied to the project with the smallest diff ([`jsontext`]).
@@ -46,6 +47,7 @@ pub mod place;
 pub mod project;
 pub mod registry;
 pub mod requires;
+pub mod secret;
 pub mod sources;
 /// The digest of the game's code: the crate `gripforge-sources-digest` of the compiler's public repository (its one
 /// copy, decision of Damien 21/11), re-exported so the readers of the format name it here.

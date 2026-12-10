@@ -360,7 +360,8 @@ pub const COMMON_CONFIG_KEYS: &[&str] = &["debugger"];
 
 /// The project level of a kit checked against its `configSchema` (the `config` of its `installed` entry in the
 /// project file): a key the schema closes out (`additionalProperties: false`) or a value of another JSON type is a
-/// warning; the kit keeps its default for it. Only the top-level keys: the rest is the kit's own reading.
+/// warning; the kit keeps its default for it. Only the top-level keys: the rest is the kit's own reading. A secret key
+/// (`"x-secret": true`, at any depth) holding a value is an error ([`crate::secret`]).
 pub fn check_config(reg: &Registry, kit: &str, config: &Json) -> Vec<crate::Issue> {
     use crate::Issue;
     let (Some(schema), Some(given)) = (reg.configs.get(kit), config.as_object()) else {
@@ -369,7 +370,7 @@ pub fn check_config(reg: &Registry, kit: &str, config: &Json) -> Vec<crate::Issu
     let props = schema.get("properties").and_then(Json::as_object);
     let closed = schema.get("additionalProperties") == Some(&Json::Bool(false));
     let at = |k: &str| format!("installed.{kit}.config.{k}");
-    let mut out = Vec::new();
+    let mut out = crate::secret::check(kit, schema, config);
     for (k, v) in given
         .iter()
         .filter(|(k, _)| !COMMON_CONFIG_KEYS.contains(&k.as_str()))
@@ -388,6 +389,8 @@ pub fn check_config(reg: &Registry, kit: &str, config: &Json) -> Vec<crate::Issu
                 )
                 .at("", &at(k)),
             ),
+            // A secret key: said by crate::secret, its type is never the question (the value is not there).
+            Some(p) if crate::secret::is_secret(p) => {}
             Some(p) => {
                 let ty = p.get("type").and_then(Json::as_str).unwrap_or("");
                 let ok = match ty {

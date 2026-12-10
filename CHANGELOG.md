@@ -2,6 +2,21 @@
 
 ## [Unreleased] (0.1.2)
 
+- **No secret in project.gripforge, recommended** (module-kits docs/design/sides.md § 3.3, step 9; decision of
+  Damien of 09/12: recommended, never forbidden). A kit marks a key of its `configSchema` secret with `"x-secret": true` (name to be validated);
+  such a key should hold only a reference, `{ "env": "<VARIABLE>" }` (one key, a name in `[A-Z_][A-Z0-9_]*`), that the
+  server reads at launch. Anything else is the new warning `config_secret_inline` of the common validator
+  (`crates/scene-format/src/secret.rs`, called by `registry::check_config`), never promoted (`core::LENIENT`):
+  `--check`, `--resolve` and the build say it and go on (the game is written, the value in it); the message names the
+  kit, the key and the advised variable (`GF_<KIT>_<KEY>`), never the
+  value (`--resolve` still answers the project as read, the user's own file). A key is secret at any depth the schema
+  can say it: `properties`, `additionalProperties`, `items`, a branch of `oneOf` / `anyOf` / `allOf`, a `$ref` to
+  `$defs` (beside the `$ref` and along a chain of them), `patternProperties` (every key under every pattern, prudent);
+  one secret branch makes the whole key secret; each pair (schema node, value) is walked once, `x-secret` read first,
+  so a branching `$ref` loop ends at once. A kit with no secret is not walked; a value deeper than 64 levels in the
+  config of a kit with one is the warning `config_secret_unchecked` (never promoted either). A secret key is no longer said `config_invalid` (its type is not the question). The reference reader of the
+  kits repository runs the same function (pin to raise there, its twin).
+
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two
   embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's
   config that names an asset without `file` get the project's folder of that asset (`.build/hud/<id>/`, then `hud/<id>/`
