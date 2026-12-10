@@ -22,16 +22,23 @@
   (`crates/scene-format/src/lower.rs`) gave a model or shape node whose rotation is not around Y alone no yaw, no
   tilt and no scale (`rotation_dropped`, `scale_dropped`), when game.engine reads them on an instance
   (`instance_transform`: `yaw`, `rotation [x, y, z]` in degrees, `scale`). Now:
-  - `yaw` is the heading of the node (`math::Transform::entity_yaw`: the angle around Y as before when the rotation is
-    around Y only, else the Y of the Euler angles, applied Y, X, Z like game.engine); an element gets it too;
-  - `rotation` is the tilt left `[x, 0, z]` (`Transform::tilt_deg`), only when there is one;
-  - `scale` is `[x, y, z]` of the node (and its parents), only when it is not 1;
-  - a `rotation` or a `scale` written in the node's `kits.game.engine` section is kept over them.
-  - **Retired for instances: `rotation_dropped` and `scale_dropped`** (`scale_dropped` is gone, an element has no
-    model to scale). An entry keeps its yaw alone: a tilted entry still says `rotation_dropped`.
+  - `yaw` and `rotation` come from one function, `math::Transform::yaw_and_tilt`: the yaw is the heading of the node
+    (the angle around Y as before when the rotation is around Y only, else the Y of the Euler angles, applied Y, X, Z
+    like game.engine), the tilt `[x, 0, z]` is what is left, given only when there is one, rounded (`math::snap`: no
+    float noise such as `-7.95e-16`); an element gets the yaw too;
+  - `scale` is `[x, y, z]` of the node (and its parents), only when it is not 1; a scale zero or negative, which
+    game.engine refuses, is left out and said (`scale_dropped`);
+  - a `rotation` or a `scale` written in the node's `kits.game.engine` section is kept over them;
+  - **new warning `solid_not_posed`**: the pose is the look only, game.engine's automatic solid stays upright and at
+    its size; said for a tilted or scaled instance, unless collision nodes make its body or `set.solid` is `false`.
+    Promoted by the strict build like the other warnings (to be decided by Damien: never promoted instead).
+  - `rotation_dropped` is no longer said for an instance; a tilted entry, which keeps a yaw only, still says it.
+  - `math::to_euler_deg` handles the gimbal lock (pitch of ±90°: roll 0, the yaw takes the rest); it gave a wrong yaw
+    and roll there (the editor's write-back, `ops.rs`, and a quaternion read in a file, `tree.rs`, use it too).
   - **What changes for a project already built**: a node turned around Y only, unscaled, lowers byte for byte the
-    same; a tilted or scaled instance, refused by the strict build until now (promoted warning), is built and drawn
-    tilted and scaled. The kits repository raises its pin (twin PR).
+    same; a tilted or scaled instance is drawn tilted and scaled. The strict build still refuses one whose automatic
+    solid would stay upright (`solid_not_posed`), as it refused it before (`rotation_dropped`). The kits repository
+    raises its pin (twin PR).
 
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two
   embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's
