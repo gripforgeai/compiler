@@ -92,7 +92,7 @@ fn two_nodes_that_give_the_same_id_and_a_tilted_entry_are_reported() {
         .collect();
     assert_eq!(
         codes,
-        ["id_collision", "solid_not_posed", "rotation_dropped"]
+        ["id_collision", "rotation_dropped"]
     );
 }
 
@@ -118,8 +118,8 @@ fn a_tilted_and_scaled_instance_keeps_its_yaw_its_tilt_and_its_scale() {
     let (inst, codes) = lowered_instance(json!({ "name": "tilted_crate", "type": "shape",
         "shape": { "shape": "box", "size": [0.8, 0.8, 0.8] },
         "position": [1, 0.75, 0], "rotation": [0, 30, 18], "scale": [1, 1.3, 1] }));
-    // Nothing dropped; its automatic solid stays upright, said (the_body_of_a_tilted_or_scaled_instance_is_said_upright).
-    assert_eq!(codes, ["solid_not_posed"], "nothing dropped: {codes:?}");
+    // Nothing dropped (no solid of its own: nothing said of its body, the_body_of_a_tilted_or_scaled_instance_is_said_upright).
+    assert!(codes.is_empty(), "nothing dropped: {codes:?}");
     near(&inst["yaw"], 30f64.to_radians(), "yaw");
     near(&inst["rotation"][0], 0.0, "rotation[0]");
     assert_eq!(
@@ -142,7 +142,7 @@ fn the_tilt_and_the_scale_of_a_parent_reach_the_instance() {
     let t = resolve("s.gfscene", &Registry::base(), &files(&list));
     let l = lower("s", &t, &Registry::base());
     let codes: Vec<&str> = l.issues.iter().map(|i| i.code).collect();
-    assert_eq!(codes, ["solid_not_posed"], "{:?}", l.issues);
+    assert!(codes.is_empty(), "{:?}", l.issues);
     let inst = &l.content["instances"][0];
     near(&inst["yaw"], 90f64.to_radians(), "yaw");
     near(&inst["rotation"][0], 20.0, "rotation[0]");
@@ -221,21 +221,30 @@ fn a_scale_zero_or_negative_is_not_given_to_game_engine_and_is_said() {
 
 #[test]
 fn the_body_of_a_tilted_or_scaled_instance_is_said_upright() {
-    // game.engine poses the solid of an instance upright and at its size, only its look is tilted and scaled: said,
-    // unless its collision nodes make its body or it has no solid.
+    // game.engine poses the solid of an instance upright and at its size, only its look is tilted and scaled: said
+    // when a solid is made for sure (the node's section gives one), unless its collision nodes make its body.
     for node in [
-        json!({ "name": "Box", "type": "shape", "rotation": [20, 0, 0] }),
-        json!({ "name": "Box", "type": "shape", "scale": 2 }),
+        json!({ "name": "Box", "type": "shape", "rotation": [20, 0, 0],
+            "kits": { "game.engine": { "set": { "solid": { "shape": "box" } } } } }),
+        json!({ "name": "Box", "type": "shape", "scale": 2,
+            "kits": { "game.engine": { "set": { "solid": true } } } }),
     ] {
         let (_, codes) = lowered_instance(node.clone());
         assert!(codes.contains(&"solid_not_posed"), "{node}: {codes:?}");
     }
-    let (_, codes) = lowered_instance(json!({ "name": "Box", "type": "shape", "scale": 2,
-        "kits": { "game.engine": { "set": { "solid": false } } } }));
-    assert!(!codes.contains(&"solid_not_posed"), "no solid: {codes:?}");
-    let (_, codes) =
-        lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": [0, 45, 0] }));
-    assert!(!codes.contains(&"solid_not_posed"), "a yaw only: {codes:?}");
+    // No solid made, nothing said: a shape with no solid of its own (no body), a solid taken off, a named archetype or
+    // a model whose body the lowering cannot see (game.engine and the passports know it), a yaw only.
+    for node in [
+        json!({ "name": "Box", "type": "shape", "scale": 2 }),
+        json!({ "name": "Box", "type": "shape", "scale": 2, "kits": { "game.engine": { "set": { "solid": false } } } }),
+        json!({ "name": "Box", "type": "shape", "rotation": [20, 0, 0], "kits": { "game.engine": { "archetype": "crate" } } }),
+        json!({ "name": "Tree", "type": "model", "model": { "asset": "models/tree.glb" }, "scale": 2 }),
+        json!({ "name": "Box", "type": "shape", "rotation": [0, 45, 0],
+            "kits": { "game.engine": { "set": { "solid": true } } } }),
+    ] {
+        let (_, codes) = lowered_instance(node.clone());
+        assert!(!codes.contains(&"solid_not_posed"), "{node}: {codes:?}");
+    }
 }
 
 #[test]

@@ -89,7 +89,12 @@ fn the_yaw_of_an_entity_and_the_tilt_left_split_a_full_rotation() {
     let turned = Transform::local([0.0; 3], [0.0, 90.0, 0.0], [1.0; 3]);
     assert_eq!(turned.yaw_and_tilt(), (turned.yaw_only().unwrap(), None));
     // Pitched by 90° (gimbal lock): the yaw and the tilt still give the rotation back.
-    for e in [[90.0, 30.0, 0.0], [90.0, 0.0, 30.0], [-90.0, 45.0, 10.0]] {
+    for e in [
+        [90.0, 30.0, 0.0],
+        [90.0, 0.0, 30.0],
+        [-90.0, 45.0, 10.0],
+        [90.0, 180.0, -170.0],
+    ] {
         let t = Transform::local([0.0; 3], e, [1.0; 3]);
         let (yaw, tilt) = t.yaw_and_tilt();
         let back = mul(
@@ -109,6 +114,7 @@ fn the_euler_angles_of_a_rotation_pitched_by_ninety_degrees_give_it_back() {
         [90.0, 0.0, 30.0],
         [-90.0, 45.0, 10.0],
         [90.0, -120.0, 40.0],
+        [90.0, 180.0, -170.0],
     ] {
         let q = from_euler_deg(e);
         let back = from_euler_deg(to_euler_deg(q));
@@ -118,6 +124,20 @@ fn the_euler_angles_of_a_rotation_pitched_by_ninety_degrees_give_it_back() {
             "{e:?} -> {:?}",
             to_euler_deg(q)
         );
+    }
+}
+
+#[test]
+fn the_pitch_near_ninety_degrees_keeps_its_precision() {
+    // asin loses ~1e-6° near ±90°; atan2 of the column keeps the pitch to the float.
+    use gripforge_scene_format::math::{from_euler_deg, to_euler_deg};
+    for e in [
+        [89.99999, 30.0, 0.0],
+        [-89.99999, 10.0, 20.0],
+        [89.9, 180.0, -170.0],
+    ] {
+        let p = to_euler_deg(from_euler_deg(e))[0];
+        assert!((p - e[0]).abs() < 1e-9, "{e:?}: pitch {p}");
     }
 }
 
