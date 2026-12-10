@@ -67,6 +67,81 @@ fn a_child_is_placed_in_the_space_of_its_parent() {
 }
 
 #[test]
+fn the_yaw_of_an_entity_and_the_tilt_left_split_a_full_rotation() {
+    use gripforge_scene_format::math::{from_euler_deg, mul, Transform};
+    let t = Transform::local([0.0; 3], [12.0, 30.0, 18.0], [1.0; 3]);
+    let (yaw, tilt) = t.yaw_and_tilt();
+    assert!((yaw - 30f64.to_radians()).abs() < 1e-12);
+    let [x, y, z] = tilt.expect("tilted");
+    assert!(
+        (x - 12.0).abs() < 1e-9 && y == 0.0 && (z - 18.0).abs() < 1e-9,
+        "{x} {y} {z}"
+    );
+    // The yaw then the tilt (the order game.engine applies them) give the rotation back.
+    let back = mul(
+        from_euler_deg([0.0, 30.0, 0.0]),
+        from_euler_deg([x, 0.0, z]),
+    );
+    for (a, b) in back.iter().zip(t.rotation) {
+        assert!((a - b).abs() < 1e-12, "{back:?} != {:?}", t.rotation);
+    }
+    // Around Y only: the yaw as before, no tilt.
+    let turned = Transform::local([0.0; 3], [0.0, 90.0, 0.0], [1.0; 3]);
+    assert_eq!(turned.yaw_and_tilt(), (turned.yaw_only().unwrap(), None));
+    // Pitched by 90° (gimbal lock): the yaw and the tilt still give the rotation back.
+    for e in [
+        [90.0, 30.0, 0.0],
+        [90.0, 0.0, 30.0],
+        [-90.0, 45.0, 10.0],
+        [90.0, 180.0, -170.0],
+    ] {
+        let t = Transform::local([0.0; 3], e, [1.0; 3]);
+        let (yaw, tilt) = t.yaw_and_tilt();
+        let back = mul(
+            from_euler_deg([0.0, yaw.to_degrees(), 0.0]),
+            from_euler_deg(tilt.unwrap()),
+        );
+        let dot: f64 = back.iter().zip(t.rotation).map(|(a, b)| a * b).sum();
+        assert!((dot.abs() - 1.0).abs() < 1e-9, "{e:?}: {yaw} {tilt:?}");
+    }
+}
+
+#[test]
+fn the_euler_angles_of_a_rotation_pitched_by_ninety_degrees_give_it_back() {
+    use gripforge_scene_format::math::{from_euler_deg, to_euler_deg};
+    for e in [
+        [90.0, 30.0, 0.0],
+        [90.0, 0.0, 30.0],
+        [-90.0, 45.0, 10.0],
+        [90.0, -120.0, 40.0],
+        [90.0, 180.0, -170.0],
+    ] {
+        let q = from_euler_deg(e);
+        let back = from_euler_deg(to_euler_deg(q));
+        let dot: f64 = q.iter().zip(back).map(|(a, b)| a * b).sum();
+        assert!(
+            (dot.abs() - 1.0).abs() < 1e-9,
+            "{e:?} -> {:?}",
+            to_euler_deg(q)
+        );
+    }
+}
+
+#[test]
+fn the_pitch_near_ninety_degrees_keeps_its_precision() {
+    // asin loses ~1e-6° near ±90°; atan2 of the column keeps the pitch to the float.
+    use gripforge_scene_format::math::{from_euler_deg, to_euler_deg};
+    for e in [
+        [89.99999, 30.0, 0.0],
+        [-89.99999, 10.0, 20.0],
+        [89.9, 180.0, -170.0],
+    ] {
+        let p = to_euler_deg(from_euler_deg(e))[0];
+        assert!((p - e[0]).abs() < 1e-9, "{e:?}: pitch {p}");
+    }
+}
+
+#[test]
 fn a_sub_scene_is_instanced_with_its_overrides() {
     let shelf = json!({ "nodes": [
         { "name": "Book1", "type": "shape" },

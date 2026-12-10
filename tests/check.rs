@@ -460,6 +460,21 @@ fn a_sound_or_a_hud_node_is_said_not_placed() {
     assert_eq!(with_code(&a, "sound_not_placed")[0].2, "Music");
 }
 
+/// A tilted shape whose section gives a solid: game.engine keeps that body upright, said (`solid_not_posed`), a warning
+/// the strict build keeps (decision of Damien 10/12, option B: never promoted, like `config_secret_inline`).
+#[test]
+fn a_tilted_solid_is_said_and_never_promoted() {
+    let mut p = room();
+    let nodes = scene(&mut p, "level")["nodes"].as_array_mut().unwrap();
+    nodes.push(json!({ "name": "Leaning", "type": "shape", "shape": { "shape": "box" }, "rotation": [20, 0, 0],
+        "kits": { "game.engine": { "set": { "solid": { "shape": "box" } } } } }));
+    let a = check(p);
+    assert_eq!(a["ok"], true, "{a}");
+    let said = with_code(&a, "solid_not_posed");
+    assert_eq!(said.len(), 1, "{a}");
+    assert!(said.iter().all(|i| i.0 == "warning" && !i.4), "{a}");
+}
+
 /// A section of a kit that exposes no element to scenes, because it is not installed, is said with dev.builder's code
 /// (`section_not_read`, gripforge-scene-format `place::unread`), once: `section_not_installed` is retired (decision of
 /// Damien 02/12, one code for one sense).

@@ -211,7 +211,7 @@ is a choice to make, not a surprise. HTTP client: `ureq` (rustls).
 
 | File | Content |
 |---|---|
-| `.build/game.json` | what the player loads: the project packed, its scenes lowered for `game.engine` (no scene file read at run time), `dev.builder` left out, `access.env = "prod"` written in the config of `debug.inspector` when the project installs it (a built game is a published game: the debugger reads its environment there, absent means `dev`; the build always writes `prod`, even over a `dev` the project wrote, and keeps the rest of the config; `project.gripforge` itself is never written, and `--dev`, `--check` and `--resolve` write no `game.json`), the game's module `game.main` last in the lock |
+| `.build/game.json` | what the player loads: the project packed, its scenes lowered for `game.engine` (no scene file read at run time; an instance carries the whole transform of its node, its `yaw`, its tilt `rotation [x, 0, z]` and its `scale`, which `game.engine` applies as the pose of its reflection, its solid staying upright and at its size (`solid_not_posed`, a warning never promoted); an entry keeps its yaw alone, `rotation_dropped` when it is tilted), `dev.builder` left out, `access.env = "prod"` written in the config of `debug.inspector` when the project installs it (a built game is a published game: the debugger reads its environment there, absent means `dev`; the build always writes `prod`, even over a `dev` the project wrote, and keeps the rest of the config; `project.gripforge` itself is never written, and `--dev`, `--check` and `--resolve` write no `game.json`), the game's module `game.main` last in the lock |
 | `.build/game/` | the crate of the game's module: `Cargo.toml`, `kit.api.json`, `module.json`, `src/lib.rs`, `src/module.rs` (hands the hooks to the module of the game when `sources` declares one), the files of `sources` by path from `src/lib.rs`, `src/init_scene.rs` and `src/init_scene/<scene>.rs` |
 | `.build/build.json` | the report: issues, steps and their times, files written (and `textures` with `--compress-textures`) |
 | `.build/hud/<id>/`, `hud/<id>/` | **read, never written here**: the asset HUD the project brings itself — first its build of its npm interface (`.build/hud/<id>/`, from `webui/`, built by Vite before: the CLI, or module-kits `build.mjs --project`), then the copy it carries beside the file that declares the slot (`hud/<id>/`, referenced, never copied); a slot of core.webui's `hud` config that names it (`"asset": "<id>@<range>"`) without `file` gets that folder in `game.json` (`file`, relative to `game.json`; the report lists them in `artifacts.ownHud`), the same rule as module-kits' build of a project and dev.builder; an asset theme of core.webui (`themePreset: "<id>@<range>"`, an entry of `themes`) gets its folder the same way, in `themes` as `{ asset, file }` |
@@ -221,9 +221,10 @@ Never edit `.build/` by hand: change `project.gripforge` and generate again.
 
 ## Errors
 
-A build accepts no guess: every warning of the tolerant validator becomes an error (`promoted: true`). Three kinds stay
-warnings: an old `requires` (`requires_unused`), a node no kit places yet (`sound_not_placed`, `hud_not_placed`) and a
-secret written in the project (`config_secret_inline`, `config_secret_unchecked`: recommended, never forbidden).
+A build accepts no guess: every warning of the tolerant validator becomes an error (`promoted: true`). Four kinds stay
+warnings: an old `requires` (`requires_unused`), a node no kit places yet (`sound_not_placed`, `hud_not_placed`), a
+secret written in the project (`config_secret_inline`, `config_secret_unchecked`: recommended, never forbidden) and the
+upright solid of a tilted or scaled instance (`solid_not_posed`).
 
 The check also says what dev.builder (the development mode) says when it reads the project. Same code, level and
 message, from the same functions of `crates/scene-format` (`place`):

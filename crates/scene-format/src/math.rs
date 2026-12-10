@@ -95,13 +95,29 @@ impl Transform {
         }
     }
 
-    /// The yaw in radians when the rotation is around Y only, else `None` (game.engine keeps a yaw only).
+    /// The yaw in radians when the rotation is around Y only, else `None`. An instance of game.engine is given a full
+    /// rotation by [`Transform::yaw_and_tilt`]; this is the case where it has no tilt (an entry keeps this yaw only).
     pub fn yaw_only(&self) -> Option<f64> {
         let [x, y, z, w] = self.rotation;
         if x.abs() > 1e-9 || z.abs() > 1e-9 {
             return None;
         }
         Some(2.0 * y.atan2(w))
+    }
+
+    /// The rotation as game.engine reads it on an instance: the yaw in radians its entity keeps, and the tilt in
+    /// degrees `[x, 0, z]` left once the yaw is taken out (`None` when the rotation is around Y only), applied after
+    /// the yaw as the pose of its reflection. Around Y only, the yaw is [`Transform::yaw_only`] (unchanged for such
+    /// nodes); else the Euler angles of [`to_euler_deg`] (applied Y, X, Z, like game.engine), gimbal lock included.
+    /// The tilt is rounded ([`snap_deg`]): no float noise reaches the project (`-7.95e-16` for a 0).
+    pub fn yaw_and_tilt(&self) -> (f64, Option<[f64; 3]>) {
+        if let Some(yaw) = self.yaw_only() {
+            return (yaw, None);
+        }
+        let [x, y, z] = to_euler_deg(self.rotation);
+        let (x, z) = (snap_deg(x), snap_deg(z));
+        let tilt = (x != 0.0 || z != 0.0).then_some([x, 0.0, z]);
+        (snap_deg(y).to_radians(), tilt)
     }
 
     /// Whether the scale is 1 on every axis.
@@ -111,13 +127,32 @@ impl Transform {
 }
 
 /// The Euler angles in degrees `[x, y, z]` (applied Y, X, Z) of a unit quaternion: the inverse of [`from_euler_deg`].
+/// At a pitch of ±90° (gimbal lock) the yaw and the roll turn around the same axis: the roll is 0 and the yaw takes
+/// the rest (read from the first column of the matrix), so the angles still give the rotation back.
 pub fn to_euler_deg(q: [f64; 4]) -> [f64; 3] {
     let [x, y, z, w] = q;
     let m12 = 2.0 * (y * z - w * x);
-    let pitch = (-m12).clamp(-1.0, 1.0).asin();
-    let yaw = (2.0 * (x * z + w * y)).atan2(1.0 - 2.0 * (x * x + y * y));
+    let (m02, m22) = (2.0 * (x * z + w * y), 1.0 - 2.0 * (x * x + y * y));
+    // atan2 of the column, not asin(-m12): asin loses ~1e-6° near ±90°, where its slope is infinite.
+    let cos_pitch = m02.hypot(m22);
+    let pitch = (-m12).atan2(cos_pitch);
+    if cos_pitch < 1e-9 {
+        let (m00, m20) = (1.0 - 2.0 * (y * y + z * z), 2.0 * (x * z - w * y));
+        return [pitch.to_degrees(), (-m20).atan2(m00).to_degrees(), 0.0];
+    }
+    let yaw = m02.atan2(m22);
     let roll = (2.0 * (x * y + w * z)).atan2(1.0 - 2.0 * (x * x + z * z));
     [pitch.to_degrees(), yaw.to_degrees(), roll.to_degrees()]
+}
+
+/// An angle in degrees with its float noise taken out: within 1e-9 of a whole number, that number (`-0` is `0`).
+pub fn snap_deg(v: f64) -> f64 {
+    let r = v.round();
+    if (v - r).abs() < 1e-9 {
+        r + 0.0
+    } else {
+        v
+    }
 }
 
 impl Transform {
