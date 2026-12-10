@@ -90,10 +90,7 @@ fn two_nodes_that_give_the_same_id_and_a_tilted_entry_are_reported() {
         .iter()
         .map(|i| i.code)
         .collect();
-    assert_eq!(
-        codes,
-        ["id_collision", "rotation_dropped"]
-    );
+    assert_eq!(codes, ["id_collision", "rotation_dropped"]);
 }
 
 /// The instance of a node, lowered alone in a scene.

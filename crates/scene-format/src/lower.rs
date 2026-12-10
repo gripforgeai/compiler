@@ -283,14 +283,16 @@ pub fn lower(scene: &str, tree: &Tree, reg: &Registry) -> Lowered {
                     inst.entry("scale").or_insert_with(|| json!(n.world.scale));
                 }
                 let collided = collided_by_children(n, tree, reg);
-                // The pose is the look only: game.engine's automatic solid keeps the entity's place and yaw, upright
-                // and at its size (`Fit::model` reads model.scale only). Said, unless collision nodes make the body
-                // (they keep the whole rotation) or the instance has no solid.
-                let no_solid = inst
+                // The pose is the look only: the solid game.engine makes keeps the entity's place and yaw, upright and
+                // at its size (`Fit::model` reads model.scale only). Said only when a solid is made for sure: the
+                // node's section gives one (`set.solid`, not `false`), and no collision nodes make the body (they keep
+                // the whole rotation). A shape has no body without it; the body of a named archetype or of a model's
+                // passport is not in the tree the lowering reads (game.engine knows it): nothing said there.
+                let solid_made = inst
                     .get("set")
                     .and_then(|s| s.get("solid"))
-                    .is_some_and(|s| *s == json!(false));
-                if (tilt.is_some() || posed_scale) && !collided && !no_solid {
+                    .is_some_and(|s| !s.is_null() && *s != json!(false));
+                if (tilt.is_some() || posed_scale) && !collided && solid_made {
                     out.issues.push(iss(Issue::warning("solid_not_posed", "the body game.engine gives this instance stays upright and at its size: only its look is tilted or scaled", "put collision nodes under the node for its body, or set kits.game.engine.set.solid to false")));
                 }
                 // Collision children (a node type declared `parentCollision`: core.physics's `collision`) make the
