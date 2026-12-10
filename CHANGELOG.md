@@ -18,7 +18,7 @@
     size; said for a tilted or scaled instance only when a solid is made for sure (its section gives one, `set.solid`
     not `false`) and no collision nodes make its body. A shape without it has no body; the body of a named archetype
     or of a model's passport is not seen by the lowering (game.engine knows it): nothing said there.
-    Promoted by the strict build like the other warnings (to be decided by Damien: never promoted instead).
+    **Never promoted**, even by the strict build (`core::LENIENT`, decision of Damien 10/12, option B): a warning only.
   - `rotation_dropped` is no longer said for an instance; a tilted entry, which keeps a yaw only, still says it.
   - `math::to_euler_deg` handles the gimbal lock (pitch of ±90°: roll 0, the yaw takes the rest) and reads the pitch
     by `atan2` of the column (`asin` lost ~1e-6° near ±90°); it gave a wrong yaw and roll there (the editor's
@@ -29,8 +29,8 @@
     of the kits repository has such a parent today. Fixed in the player by gripforgeai/module-kits#2837
     (`ReflectParent.pose`: the parent's base pose taken out of the rest).
   - **What changes for a project already built**: a node turned around Y only, unscaled, lowers byte for byte the
-    same; a tilted or scaled instance is drawn tilted and scaled. The strict build still refuses one whose solid, given
-    by its section, would stay upright (`solid_not_posed`), as it refused it before (`rotation_dropped`). The kits repository
+    same; a tilted or scaled instance is drawn tilted and scaled. The strict build no longer refuses it: its upright solid is
+    said by a warning (`solid_not_posed`, never promoted), where `rotation_dropped` was promoted. The kits repository
     raises its pin (twin PR).
 
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two
