@@ -90,7 +90,10 @@ fn two_nodes_that_give_the_same_id_and_a_tilted_entry_are_reported() {
         .iter()
         .map(|i| i.code)
         .collect();
-    assert_eq!(codes, ["id_collision", "rotation_dropped"]);
+    assert_eq!(
+        codes,
+        ["id_collision", "solid_not_posed", "rotation_dropped"]
+    );
 }
 
 /// The instance of a node, lowered alone in a scene.
@@ -115,7 +118,8 @@ fn a_tilted_and_scaled_instance_keeps_its_yaw_its_tilt_and_its_scale() {
     let (inst, codes) = lowered_instance(json!({ "name": "tilted_crate", "type": "shape",
         "shape": { "shape": "box", "size": [0.8, 0.8, 0.8] },
         "position": [1, 0.75, 0], "rotation": [0, 30, 18], "scale": [1, 1.3, 1] }));
-    assert!(codes.is_empty(), "nothing dropped: {codes:?}");
+    // Nothing dropped; its automatic solid stays upright, said (the_body_of_a_tilted_or_scaled_instance_is_said_upright).
+    assert_eq!(codes, ["solid_not_posed"], "nothing dropped: {codes:?}");
     near(&inst["yaw"], 30f64.to_radians(), "yaw");
     near(&inst["rotation"][0], 0.0, "rotation[0]");
     assert_eq!(
@@ -137,7 +141,8 @@ fn the_tilt_and_the_scale_of_a_parent_reach_the_instance() {
     )];
     let t = resolve("s.gfscene", &Registry::base(), &files(&list));
     let l = lower("s", &t, &Registry::base());
-    assert!(l.issues.is_empty(), "{:?}", l.issues);
+    let codes: Vec<&str> = l.issues.iter().map(|i| i.code).collect();
+    assert_eq!(codes, ["solid_not_posed"], "{:?}", l.issues);
     let inst = &l.content["instances"][0];
     near(&inst["yaw"], 90f64.to_radians(), "yaw");
     near(&inst["rotation"][0], 20.0, "rotation[0]");
@@ -177,10 +182,19 @@ fn a_node_pitched_by_ninety_degrees_keeps_its_heading_and_its_tilt() {
         ([90.0, 0.0, 30.0], -30.0, [90.0, 0.0, 0.0]),
         ([-90.0, 45.0, 10.0], 55.0, [-90.0, 0.0, 0.0]),
     ] {
-        let (inst, _) = lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": rotation }));
-        near(&inst["yaw"], f64::to_radians(yaw), &format!("yaw of {rotation:?}"));
+        let (inst, _) =
+            lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": rotation }));
+        near(
+            &inst["yaw"],
+            f64::to_radians(yaw),
+            &format!("yaw of {rotation:?}"),
+        );
         for i in 0..3 {
-            near(&inst["rotation"][i], tilt[i], &format!("rotation[{i}] of {rotation:?}"));
+            near(
+                &inst["rotation"][i],
+                tilt[i],
+                &format!("rotation[{i}] of {rotation:?}"),
+            );
         }
     }
 }
@@ -188,7 +202,8 @@ fn a_node_pitched_by_ninety_degrees_keeps_its_heading_and_its_tilt() {
 #[test]
 fn the_tilt_of_an_instance_carries_no_float_noise() {
     // rotation [0, 30, 18]: the pitch comes back as -7.95e-16 before rounding; game.engine is given 0.
-    let (inst, _) = lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": [0, 30, 18] }));
+    let (inst, _) =
+        lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": [0, 30, 18] }));
     assert_eq!(inst["rotation"][0], json!(0.0), "{inst}");
     assert_eq!(inst["rotation"][2], json!(18.0), "{inst}");
 }
@@ -197,7 +212,8 @@ fn the_tilt_of_an_instance_carries_no_float_noise() {
 fn a_scale_zero_or_negative_is_not_given_to_game_engine_and_is_said() {
     // game.engine refuses it (transform_invalid): the lowering leaves it out and says so, as before.
     for scale in [json!([-1, 1, 1]), json!([1, 0, 1])] {
-        let (inst, codes) = lowered_instance(json!({ "name": "Box", "type": "shape", "scale": scale }));
+        let (inst, codes) =
+            lowered_instance(json!({ "name": "Box", "type": "shape", "scale": scale }));
         assert!(inst.get("scale").is_none(), "{scale}: {inst}");
         assert!(codes.contains(&"scale_dropped"), "{scale}: {codes:?}");
     }
@@ -217,7 +233,8 @@ fn the_body_of_a_tilted_or_scaled_instance_is_said_upright() {
     let (_, codes) = lowered_instance(json!({ "name": "Box", "type": "shape", "scale": 2,
         "kits": { "game.engine": { "set": { "solid": false } } } }));
     assert!(!codes.contains(&"solid_not_posed"), "no solid: {codes:?}");
-    let (_, codes) = lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": [0, 45, 0] }));
+    let (_, codes) =
+        lowered_instance(json!({ "name": "Box", "type": "shape", "rotation": [0, 45, 0] }));
     assert!(!codes.contains(&"solid_not_posed"), "a yaw only: {codes:?}");
 }
 
