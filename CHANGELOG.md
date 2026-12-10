@@ -20,6 +20,11 @@
   - `rotation_dropped` is no longer said for an instance; a tilted entry, which keeps a yaw only, still says it.
   - `math::to_euler_deg` handles the gimbal lock (pitch of ±90°: roll 0, the yaw takes the rest); it gave a wrong yaw
     and roll there (the editor's write-back, `ops.rs`, and a quaternion read in a file, `tree.rs`, use it too).
+  - **Known defect, not fixed here**: a child instance hung under a parent instance (`parent`) that is tilted or
+    scaled gets that pose twice at the render: its world transform already holds it, and the player's `hang.rs`
+    removes only the parent's place and yaw (a parent scaled 2, a child at 1 m: drawn at 4 m, scaled 4). No project
+    of the kits repository has such a parent today. The fix belongs to the player (core of the kits repository) and
+    waits for Damien's decision (gripforgeai/module-kits#2829).
   - **What changes for a project already built**: a node turned around Y only, unscaled, lowers byte for byte the
     same; a tilted or scaled instance is drawn tilted and scaled. The strict build still refuses one whose automatic
     solid would stay upright (`solid_not_posed`), as it refused it before (`rotation_dropped`). The kits repository
