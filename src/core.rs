@@ -45,11 +45,14 @@ pub const DEBUG_KIT: &str = "debug.inspector";
 /// that places them is not installed or turned off (`light_not_placed`, `camera_not_placed`) are promoted like the
 /// others (decision of Damien 02/12: a template that leaves a light unplaced is refused); a node whose type no kit
 /// places yet has no fix but to wait for that kit (`sound_not_placed`, `hud_not_placed`: « keep it »), it stays a warning.
+/// The upright body of a tilted or scaled instance (`solid_not_posed`) is said and kept (decision of Damien 10/12).
 pub const LENIENT: &[&str] = &[
     "sound_not_placed",
     "hud_not_placed",
     // An old `requires` is read without error (decision of Damien 29/11): a warning, never promoted.
     REQUIRES_UNUSED,
+    // The body of a tilted or scaled instance stays upright (decision of Damien 10/12, option B): said, never promoted.
+    "solid_not_posed",
 ];
 /// The targets a build is checked for when none is given (`--target`, `targets` of a request): the ones a build makes,
 /// the game's module in its two forms (crate::crate_gen `module_json`: the native player, target `bevy`, and the page,
