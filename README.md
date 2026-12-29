@@ -203,6 +203,7 @@ of the file, links resolved:
 | a `.build/` it brings, with links to elsewhere: a build would write there | `path_refused` |
 | a GLB behind a link, with `--compress-textures`: never read, never sent | `path_refused` (warning) |
 | `sources`, and what this Rust makes the compiler read (`include!`, `include_str!`, `include_bytes!`, a module in a file of its own, the assembler) | `source_outside`, `source_mod_undeclared` |
+| `env!` and `option_env!` in this Rust, but for `CARGO_PKG_...`: a variable of the machine would end in the game | `source_environment` |
 
 The message names the field and the path as written, says the same thing whether the file is there or not, and never
 shows what a file holds. A model, a texture or a sound named in the data is not read by a build: its path goes into
@@ -216,7 +217,13 @@ gripforge-build path/to/repository/demos/one --root path/to/repository
 
 `--root` opens the data only: the game's code (`sources`) stays in its project. A kit that a project brings is code: its
 crate is compiled with the game, and cargo runs its build script if it has one. To compile a project received from
-someone else, give the kits yourself (`--kits-path`) and run cargo in a sandbox.
+someone else, give the kits yourself (`--kits-path`) and run cargo in a sandbox, with only the variables it needs:
+this program does not run cargo, who runs it chooses them.
+
+```sh
+env -i PATH="$PATH" HOME="$HOME" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+  cargo build --manifest-path my-game/.build/game/Cargo.toml
+```
 
 ## Texture compression (`--compress-textures`)
 

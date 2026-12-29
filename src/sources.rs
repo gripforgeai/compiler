@@ -18,7 +18,7 @@
 //! and there is one module of the game.
 
 use crate::reach::{shape_error, Reach};
-use crate::rust_reads::{file_modules, first_out, tokens, Token};
+use crate::rust_reads::{file_modules, first_out, tokens, Token, ENVIRONMENT};
 use gripforge_scene_format::sources::{declared, normal, KEY};
 use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
@@ -219,9 +219,18 @@ pub fn game_code(
     }
     // The code is compiled later, on this machine: it reads the files of the project only, like its data.
     if let Some((i, (what, why))) = first_out(&texts, &reach) {
-        issues.push(issue("source_outside", &sources[i].file, &fields[i],
+        let (code, fix) = if why == ENVIRONMENT {
+            ("source_environment", "write the value in the project (a variable, the config of a kit) and read it there; `env` is free as a name only in a game that defines no macro")
+        } else {
+            ("source_outside", "read a file of the project only, by its path from the Rust file, written as one string: include_str!(\"../data/table.txt\")")
+        };
+        issues.push(issue(
+            code,
+            &sources[i].file,
+            &fields[i],
             format!("{}: {what} {why}", sources[i].declared),
-            "read a file of the project only, by its path from the Rust file, written as one string: include_str!(\"../data/table.txt\")"));
+            fix,
+        ));
     }
     // The .rs files beside the project that it does not declare: never compiled, said.
     if let Ok(rd) = std::fs::read_dir(dir) {

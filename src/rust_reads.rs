@@ -1,6 +1,7 @@
 //! What a file of the game's Rust makes the compiler read: `include!`, `include_str!`, `include_bytes!`, a module in a
 //! file of its own, the assembler. The game is compiled after this build, on the same machine: a path there reads the
-//! disk as a path of project.gripforge does, so it keeps the same rule (crate::reach).
+//! disk as a path of project.gripforge does, so it keeps the same rule (crate::reach). `env!` and `option_env!` write a
+//! variable of that machine into the game: only those cargo makes from the package (`CARGO_PKG_...`) are let through.
 //!
 //! The path must be written as one plain string: what cannot be read here (`concat!`, a macro renamed or handed to
 //! another macro) is refused, never let through.
@@ -179,6 +180,11 @@ fn quoted(c: &[char], mut i: usize) -> (Option<String>, usize) {
 /// Why the Rust of the game is refused: `(what it writes, why)`.
 pub type Refusal = (String, &'static str);
 
+/// Why a variable of the machine is refused (`source_environment`).
+pub const ENVIRONMENT: &str = "would write a variable of the machine that compiles into the game";
+/// The variables cargo makes from the Cargo.toml this build writes.
+const PACKAGE: &str = "CARGO_PKG_";
+
 const UNREAD: &str =
     "reads a file whose path is not written there as one plain string, so nobody can say which";
 const RENAMED: &str =
@@ -249,6 +255,18 @@ impl Walk<'_> {
                 "include_str" | "include_bytes" => return Some((format!("{w}!"), RENAMED)),
                 // A name anyone may give (a field, a function), but where it can be the macro.
                 "include" if in_use || self.macros => return Some((format!("{w}!"), RENAMED)),
+                "env" | "option_env" if called => match t.get(i + 3) {
+                    Some(Token::Text(Some(v))) if v.starts_with(PACKAGE) => {}
+                    Some(Token::Text(Some(v))) => {
+                        return Some((format!("{w}!({v:?})"), ENVIRONMENT))
+                    }
+                    _ => return Some((format!("{w}!"), ENVIRONMENT)),
+                },
+                // `env` is also a module of std and a name anyone may give: refused where it can be the macro.
+                "option_env" => return Some((format!("{w}!"), ENVIRONMENT)),
+                "env" if self.macros || (in_use && is(i + 1, "as")) => {
+                    return Some((format!("{w}!"), ENVIRONMENT))
+                }
                 "mod" => {
                     let name = i + 1 + usize::from(is(i + 1, "$"));
                     let named = t.get(name).is_some_and(|n| n.word().is_some());

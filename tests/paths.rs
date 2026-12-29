@@ -440,6 +440,44 @@ fn the_code_of_the_game_reads_the_files_of_the_project_only() {
     }
 }
 
+/// Nor the environment of the machine that compiles it: a token there would end in the module of the game.
+#[test]
+fn the_code_of_the_game_does_not_read_the_environment() {
+    let traps = [
+        r#"const A: &str = env!("HOME");"#,
+        r#"const A: &str = std::env!["HOME"];"#,
+        r#"const A: Option<&str> = option_env!("HOME");"#,
+        r#"const A: &str = concat!("a", env ! { r"HOME" });"#,
+        r#"const A: &str = env!(concat!("HO", "ME"));"#,
+        r#"use core::env as e; const A: &str = e!("HOME");"#,
+        r#"use std::option_env as e; const A: Option<&str> = e!("HOME");"#,
+        r#"macro_rules! m { ($i:ident) => { $i!("HOME") } } const A: &str = m!(env);"#,
+        // Not cargo's: only what starts with CARGO_PKG_ says the package.
+        r#"const A: Option<&str> = option_env!("CARGO_REGISTRY_TOKEN");"#,
+    ];
+    for (i, trap) in traps.iter().enumerate() {
+        let (game, _) = room(&format!("env-{i}"));
+        write(&game.join("rules.rs"), &format!("{HEAD}{trap}\n"));
+        edit(&game, |p| p["sources"] = json!(["rules.rs"]));
+        refused(&game, "source_environment", "sources[0]");
+    }
+    let (game, _) = room("env-own");
+    write(
+        &game.join("rules.rs"),
+        &format!(
+            r#"{HEAD}
+use std::env;
+const V: &str = env!("CARGO_PKG_VERSION");
+const N: Option<&str> = option_env!("CARGO_PKG_NAME");
+pub fn f(env: &str) -> bool {{ env == "env!(\"HOME\")" && env::args().count() > 0 }}
+"#
+        ),
+    );
+    edit(&game, |p| p["sources"] = json!(["rules.rs"]));
+    let r = asked(&game, true);
+    assert!(r.ok, "{:?}", r.issues);
+}
+
 /// What the code of a game may do: read a text of its project, use the words `include` and `asm` as names.
 #[test]
 fn the_code_of_the_game_still_reads_its_own_files() {
