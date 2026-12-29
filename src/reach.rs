@@ -192,6 +192,12 @@ fn real(file: &Path) -> Option<PathBuf> {
             at = at.canonicalize().ok()?;
         }
     }
+    // In the form `canonicalize` gives the folders that may be read (on Windows it is another one), as far as it is there.
+    for there in at.ancestors() {
+        if let (Ok(real), Ok(rest)) = (there.canonicalize(), at.strip_prefix(there)) {
+            return Some(real.components().chain(rest.components()).collect());
+        }
+    }
     Some(at)
 }
 
