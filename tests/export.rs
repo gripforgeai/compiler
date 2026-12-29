@@ -278,6 +278,107 @@ fn an_export_holds_the_game_and_only_what_it_uses() {
     assert!(kits.get("boots").is_none());
 }
 
+/// A project an editor worked on: the idea of its author, the plan, the chat, the drafts and the notes of a rule.
+fn worked_on() -> Json {
+    let mut p = project();
+    p["data"]["studio"] = json!({ "idea": "PRIVATE idea", "goal": "PRIVATE goal", "chat": ["PRIVATE chat"],
+        "objects": { "Tree": { "rule": "PRIVATE plan" } }, "publication": { "title": "PRIVATE page" },
+        "cover": "models/unused.glb", "plan": "game-plan.json" });
+    p["data"]["scripts"] = json!([{ "schema": "gripforge.script/1", "id": "rune_a", "on": "scene:one",
+        "rune": { "version": 1, "name": "PRIVATE name" }, "meta": { "ai": "PRIVATE note" }, "rules": [] }]);
+    p
+}
+
+#[test]
+fn the_work_of_the_author_is_never_published() {
+    let root = tmp("private");
+    sdk(&root);
+    let dir = game(&root, &worked_on());
+    put(
+        &dir,
+        "game-plan.json",
+        r#"{ "request": "PRIVATE request" }"#,
+    );
+    let source = std::fs::read(dir.join("project.gripforge")).unwrap();
+    let r = run(&root, &dir, "o");
+    let good = archive(&r);
+    let files = unzip(&good);
+    for (path, b) in &files {
+        assert!(!String::from_utf8_lossy(b).contains("PRIVATE"), "{path}");
+    }
+    // What only the notes name stays with them.
+    for f in ["unused", "game-plan"] {
+        assert!(!files.keys().any(|p| p.contains(f)), "{f}");
+    }
+    let data = &json_in(&files, "game/game.json")["project"]["data"];
+    assert_eq!(data["scripts"][0]["id"], "rune_a", "the rule itself plays");
+    assert_eq!(data["scripts"][0]["on"], "scene:one");
+    assert!(checked(&good).ok);
+    assert_eq!(
+        std::fs::read(dir.join("project.gripforge")).unwrap(),
+        source,
+        "the project keeps its work"
+    );
+    assert_eq!(
+        r.left_out,
+        [
+            "data.scenes[].meta",
+            "data.scripts[].meta",
+            "data.scripts[].rune",
+            "data.studio",
+            "meta"
+        ]
+    );
+}
+
+#[test]
+fn an_archive_that_holds_the_work_of_its_author_is_refused() {
+    let root = tmp("private-check");
+    sdk(&root);
+    let files = unzip(&archive(&run(&root, &game(&root, &project()), "o")));
+    // Written as an export writes it, its manifest right: only what it holds is wrong.
+    let whole = |change: &dyn Fn(&mut Files)| {
+        let mut f = files.clone();
+        change(&mut f);
+        let mut m = json_in(&f, "export.json");
+        f.remove("export.json");
+        let list: Vec<Json> = f
+            .iter()
+            .map(|(p, b)| json!({ "path": p, "size": b.len(), "sha256": sha256(b) }))
+            .collect();
+        let bytes: usize = f.values().map(Vec::len).sum();
+        m["size"] = json!({ "files": list.len(), "bytes": bytes });
+        m["files"] = json!(list);
+        f.insert("export.json".into(), m.to_string().into_bytes());
+        checked(&zip::write(&f).unwrap())
+    };
+    assert!(whole(&|_| {}).ok);
+    for (at, place) in [
+        ("/project/data/studio", "data.studio"),
+        ("/project/meta", "meta"),
+        (
+            "/project/data/scene_trees/0/nodes/0/meta",
+            "data.scenes[].nodes[].meta",
+        ),
+    ] {
+        let c = whole(&|f| {
+            let mut g = json_in(f, "game/game.json");
+            let (holder, key) = at.rsplit_once('/').unwrap();
+            g.pointer_mut(holder).unwrap()[key] = json!({ "idea": "PRIVATE" });
+            f.insert("game/game.json".into(), g.to_string().into_bytes());
+        });
+        assert_eq!(c.issues.len(), 1, "{:#?}", c.issues);
+        assert_eq!(c.issues[0]["code"], "private_in_export");
+        let said = c.issues[0]["message"].as_str().unwrap();
+        assert!(said.contains(&format!("holds {place},")), "{said}");
+        assert!(!said.contains("PRIVATE"), "the note itself is never said");
+    }
+    let c = whole(&|f| {
+        f.insert("game/assets/game-plan.json".into(), b"{}".to_vec());
+    });
+    assert_eq!(c.issues[0]["code"], "type_refused", "{:#?}", c.issues);
+}
+
 #[test]
 fn a_project_that_cannot_be_exported_says_why() {
     let root = tmp("refused");

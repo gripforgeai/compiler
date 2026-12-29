@@ -129,7 +129,7 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
     let ms = t0.elapsed().as_millis() as u64;
     if a.json {
         out(&pretty(
-            &json!({ "ok": r.ok, "issues": r.issues, "archives": r.archives, "ms": ms }),
+            &json!({ "ok": r.ok, "issues": r.issues, "archives": r.archives, "leftOut": r.left_out, "ms": ms }),
         ));
     } else {
         for i in &r.issues {
@@ -142,6 +142,12 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
                 x["bytes"].as_f64().unwrap_or(0.) / 1e6,
                 x["files"],
                 x["sha256"].as_str().unwrap_or("")
+            ));
+        }
+        if r.ok && !r.left_out.is_empty() {
+            err(&format!(
+                "left out of the game, kept in the project: {}",
+                r.left_out.join(", ")
             ));
         }
         if !r.ok {

@@ -17,7 +17,7 @@
 //!   promoted ([`resolve`]): what the development mode of the kits repository makes of the same project.
 //! - `{ "op": "pack", ... }`: the check, then the game.json of the built game: the project packed (core/scene-format
 //!   `pack_with`) and its scenes lowered for game.engine at build time (`expand_project`: no scene JSON resolved at
-//!   run time), the development kits ([`DEV_KITS`]) left out, `access.env = "prod"` written in the config of the
+//!   run time), the development kits ([`DEV_KITS`]) and the work of its author (core/scene-format `private`) left out, `access.env = "prod"` written in the config of the
 //!   debugger it installs ([`DEBUG_KIT`]: a built game is a published game), the game's own module ([`GAME_MODULE`], the compiled
 //!   `init_scene.rs` + `module.rs`, with the game's code of `sources`) put last in the lock; with the scenes `{ id, module }` the crate is written for.
 //!
@@ -29,7 +29,7 @@ use gripforge_scene_format::code::Options;
 use gripforge_scene_format::expand::{expand_project, installed_of};
 use gripforge_scene_format::issue::{Issue, Level};
 use gripforge_scene_format::requires::REQUIRES_UNUSED;
-use gripforge_scene_format::{kits as kit_needs, place, project, Registry};
+use gripforge_scene_format::{kits as kit_needs, place, private, project, Registry};
 use serde_json::{json, Map, Value as Json};
 
 use crate::strict;
@@ -356,6 +356,8 @@ pub fn pack(req: &Json) -> Json {
     if let Some(p) = expand_project(&game["project"], &reg) {
         game["project"] = p;
     }
+    // A built game is a published game: the notes and the plan of its author stay with the author.
+    let left_out = private::take_out(&mut game["project"]);
     let dev = |v: &Json| {
         let id = v
             .as_str()
@@ -403,7 +405,10 @@ pub fn pack(req: &Json) -> Json {
     }
     game["build"] = json!({ "schema": "gripforge.build/1", "compiler": COMPILER_VERSION, "gameModule": GAME_MODULE,
         "scenes": scenes.iter().map(|s| s["id"].clone()).collect::<Vec<_>>() });
-    report(issues, json!({ "scenes": scenes, "game": game }))
+    report(
+        issues,
+        json!({ "scenes": scenes, "game": game, "leftOut": left_out }),
+    )
 }
 
 /// The pack, then the Rust of each scene by the generator of core/scene-format (`init_scene.rs`, the same as the

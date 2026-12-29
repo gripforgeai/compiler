@@ -76,6 +76,8 @@ pub struct ExportResult {
     pub issues: Vec<Json>,
     /// One per target: `{ target, file, bytes, sha256, files, unpacked }`.
     pub archives: Vec<Json>,
+    /// What stayed with the author of the project (its notes, its plan): the places, never a value.
+    pub left_out: Vec<String>,
 }
 
 /// The files of an archive, by path: written in this order.
@@ -174,6 +176,7 @@ pub fn export(o: &ExportOptions) -> ExportResult {
         sdk.shared = o.shared_memory;
         let game = game::read(o, &sdk)?;
         r.issues.extend(game.warnings.iter().cloned());
+        r.left_out.clone_from(&game.left_out);
         let files = web::assemble(&game, &sdk, o)?;
         Ok::<_, Vec<Json>>((game, files))
     })();

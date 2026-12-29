@@ -314,15 +314,22 @@ The options of `dev.builder` (`lights`, `cameras`, `lookAhead`) go with the game
 |---|---|
 | `export.json` | `gripforge.export/1`: game, SDK, kits, target, entry, and the size and SHA-256 of every other file |
 | `NOTICES.md` | the kits, the licences of the interfaces, the project's `CREDITS.md` and `LICENSE` |
-| `game/` | `game.json` and `assets/`; never a file nothing names, a hidden file, a `meta` note, nor a source |
+| `game/` | `game.json` and `assets/`; never a file nothing names, a hidden file, a source, nor the work of its author (below) |
 | `kits/`, `web/` | the modules of the kits the game installs; the page and the player |
+
+**The work of the author stays with the author.** A published game (an export, and the `game.json` of a build) never holds the
+notes of the project (`meta`), the work of an editor (`data.studio`: idea, goal, plan, chat, drafts), the notes and the
+editor's mark of a script (`meta`, `rune`), the notes of a scene or of a node, nor `game-plan.json`. The project file is not changed. The one list is
+`crates/scene-format/src/private.rs`; `--json` answers the places left out (`leftOut`), and `--check` refuses an archive that
+holds one (`private_in_export`). A tool that keeps notes in a project writes them there: any other key is data of the
+game, and goes to its players.
 
 A game with its own Rust (`sources`) needs its compiled module: `--game-module <dir>` (default `.build/dev/web` of the
 project), refused when it was compiled from other sources. Only the target `web` exists today.
 
 `--check` is a check of **integrity**: an archive cut or damaged, a file missing, added or changed against the manifest, a
 path out of the folder, two names that are one on another system, a compression bomb, an unexpected kind of file, a
-development kit. The archive must be laid out exactly as an export writes it: packed again by another program, it is
+development kit, the work of the author. The archive must be laid out exactly as an export writes it: packed again by another program, it is
 refused. With `--sdk <dir>`, every file of the page, of the player and of the kits is compared with that SDK's, and the ones
 that differ are named (`sdk_differs`; `sdk_other`: made with another SDK). Its files are read one at a time (256 MiB at most each).
 

@@ -8,6 +8,7 @@ use super::web::{PLACES, PLAY_SCHEMA};
 use super::zip::{self, Limits};
 use super::{sha256, twin, LATER, LFS, MANIFEST, SCHEMA, TARGETS, WEB_ENTRY};
 use crate::core::{DEBUG_KIT, DEV_KITS};
+use gripforge_scene_format::private;
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufRead;
@@ -104,6 +105,9 @@ fn kind(path: &str, b: &[u8]) -> Option<String> {
         || (name == "LICENSE" && place != "web");
     if !matches!(place, "game" | "kits" | "web") || !path.contains('/') {
         return Some("no file of an archive for the web has this place".into());
+    }
+    if private::is_private_file(path) {
+        return Some("the plan of the author, never published".into());
     }
     if !known {
         return Some("a kind of file no export holds".into());
@@ -256,6 +260,13 @@ fn game(m: &Json, seen: &Seen, out: &mut Issues) {
             "manifest_invalid",
             MANIFEST,
             "it names another game than game/game.json",
+        );
+    }
+    for place in private::find(&game["project"]) {
+        out.add(
+            "private_in_export",
+            "game/game.json",
+            format!("it holds {place}, a note of its author: export the project again"),
         );
     }
     let lock = ids(game.pointer("/lock/order"));
