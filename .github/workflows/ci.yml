@@ -159,6 +159,8 @@ jobs:
           # Without the section `gripforge.contracts` the host refuses the module (contract_missing): an SDK older than
           # the ABI by contract (module-kits#1865) builds a game.main that cannot be loaded.
           grep -qa 'gripforge.contracts' "$wasm"
+      - name: No name of the game's code is taken for one of the build's (tests/names.rs), native and wasm
+        run: cargo test --locked --test names -- --ignored
       - name: The room on sdk/ by git (this repository at the tested commit), native and wasm
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'

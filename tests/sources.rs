@@ -173,14 +173,17 @@ fn the_declared_sources_are_modules_of_game_main_taken_by_path_never_written() {
         "{module}"
     );
     assert!(
-        module.contains("fn setup(&self, kx: &mut Kx) {\n        GAME.setup(kx)\n    }"),
+        module
+            .contains("fn setup(&self, kx: &mut Kx) {\n        KitModule::setup(&GAME, kx)\n    }"),
         "{module}"
     );
     // The scene is posed, then the game's code gets it; it gets the exit before what was posed is given back.
     let enter = &module[module.find("fn scene_enter").unwrap()..];
-    assert!(enter.find("init_scene::enter").unwrap() < enter.find("GAME.scene_enter").unwrap());
+    assert!(
+        enter.find("init_scene::enter").unwrap() < enter.find("KitModule::scene_enter").unwrap()
+    );
     let exit = &module[module.find("fn scene_exit").unwrap()..];
-    assert!(exit.find("GAME.scene_exit").unwrap() < exit.find("posed.leave").unwrap());
+    assert!(exit.find("KitModule::scene_exit").unwrap() < exit.find("posed.leave").unwrap());
     // The game the players load does not carry the sources: they are compiled into game.main.
     let game_json: Json =
         serde_json::from_str(&std::fs::read_to_string(d.join(".build/game.json")).unwrap())
@@ -313,13 +316,20 @@ fn the_dev_module_is_the_games_code_only_with_the_digest_of_its_files() {
         "{lib}"
     );
     // By the path in the normal form, as the page and core/scene-format compute it (`./` dropped), in the declared order.
-    let at_rules = lib
-        .find("(\"rules.rs\", include_bytes!(")
-        .expect("rules.rs in the digest");
-    let at_score = lib
-        .find("(\"code/score.rs\", include_bytes!(")
-        .expect("code/score.rs in the digest");
-    assert!(at_rules < at_score, "{lib}");
+    let read = |p: &str| std::fs::read(d.join(p)).unwrap();
+    let (rules, score) = (read("rules.rs"), read("code/score.rs"));
+    let digest = gripforge_compiler::sources_digest::digest(&[
+        ("rules.rs", &rules),
+        ("code/score.rs", &score),
+    ]);
+    let digest = String::from_utf8(digest.to_vec()).unwrap();
+    assert!(
+        lib.contains(&format!("[u8; 24] = *b\"{digest}\";")),
+        "{lib}"
+    );
+    // What rustc compares the files with.
+    assert_eq!(std::fs::read(g.join("src/sources/0.txt")).unwrap(), rules);
+    assert_eq!(std::fs::read(g.join("src/sources/1.txt")).unwrap(), score);
     let module = std::fs::read_to_string(g.join("src/module.rs")).unwrap();
     assert!(
         !module.contains("init_scene") && !module.contains("POSED"),
@@ -335,14 +345,7 @@ fn the_dev_module_is_the_games_code_only_with_the_digest_of_its_files() {
     ] {
         assert!(module.contains(hook), "{hook}: {module}");
     }
-    assert!(module.contains("GAME.scene_enter(kx, scene)"));
-    // The function the module compiles is the file of crates/sources-digest (its one copy), byte for byte.
-    let digest_rs = std::fs::read_to_string(g.join("src/sources_digest.rs")).unwrap();
-    let core = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/sources-digest/src/sources_digest.rs"),
-    )
-    .unwrap();
-    assert_eq!(digest_rs, core);
+    assert!(module.contains("KitModule::scene_enter(&GAME, kx, scene)"));
     // Without code, --dev has nothing to compile.
     let empty = room_with(json!([]));
     let r = build(&BuildOptions {

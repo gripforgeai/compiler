@@ -14,7 +14,10 @@
 //!                              module of the game it declares
 //!   game/src/init_scene/...    written by the generator (one init_scene.rs per scene), as is
 //!
-//! The files of `sources` are never copied: `lib.rs` takes each by path (`#[path]`), `crate::<name of the file>`.
+//!   game/src/sources/<n>.txt   the files of `sources` as this build read them, never compiled: what rustc compares the
+//!                              files with, so that the module says the digest of what it was compiled from (digest_rs)
+//!
+//! The files of `sources` are compiled where they are: `lib.rs` takes each by path (`#[path]`), `crate::<name of the file>`.
 
 use crate::access::{relative, Access};
 use crate::json::pretty;
@@ -203,49 +206,78 @@ strip = true
     )
 }
 
-/// The digest function of the game's code (the file of crates/sources-digest, its one copy), written as it is into
-/// the crate (`src/sources_digest.rs`): the module computes the digest of the bytes it compiles.
-pub const DIGEST_RS: &str = gripforge_sources_digest::SOURCE;
+/// The comparison rustc runs ([`digest_rs`]), written as it is in `lib.rs`.
+pub const SAME_RS: &str = include_str!("same.rs");
 
-/// The digest of the game's code compiled into the module (the development mode compares it with the files of
-/// `sources` now: module-kits core/gateway-web/dev-game-main.mjs, core/scene-format `sources::dev_module_issue`): the
-/// custom section `gripforge.sources` of the wasm, the symbol `GRIPFORGE_SOURCES` of the native library. Computed at
-/// compile time from the bytes the module compiles (`include_bytes!` of each file, by its path in the normal form).
+/// The folder under `src/` of the sources as the build read them: `<n>.txt`, in the declared order.
+const AS_READ: &str = "sources";
+
+/// The digest of the game's code in the module (the development mode compares it with the files of `sources` now:
+/// module-kits core/gateway-web/dev-game-main.mjs, core/scene-format `sources::dev_module_issue`): the custom section
+/// `gripforge.sources` of the wasm, the symbol `GRIPFORGE_SOURCES` of the native library. Computed here, from the bytes the
+/// build read, each by its path in the normal form. The module has to say what it was compiled from, so rustc compares
+/// each file with those same bytes, kept in `src/sources/`: one changed since is refused, by its name.
 pub fn digest_rs(src: &Path, c: &GameCode) -> String {
-    let files: String = c
+    let paths: Vec<String> = c
         .sources
         .iter()
         .map(|f| {
+            gripforge_scene_format::sources::normal(&f.declared)
+                .unwrap_or_else(|| f.declared.clone())
+        })
+        .collect();
+    let read: Vec<(&str, &[u8])> = paths
+        .iter()
+        .zip(&c.sources)
+        .map(|(p, f)| (p.as_str(), f.text.as_bytes()))
+        .collect();
+    let digest = gripforge_sources_digest::digest(&read);
+    let checks: String = paths
+        .iter()
+        .zip(&c.sources)
+        .enumerate()
+        .map(|(i, (path, f))| {
+            let said = format!("{path} changed since gripforge-build read it: run gripforge-build again");
             format!(
-                "    ({}, include_bytes!({})),\n",
-                rust_string(
-                    &gripforge_scene_format::sources::normal(&f.declared)
-                        .unwrap_or_else(|| f.declared.clone())
-                ),
-                rust_string(&relative(src, &f.file).to_string_lossy().replace('\\', "/"))
+                "    ::core::assert!(\n        same(::core::include_bytes!(\"{AS_READ}/{i}.txt\"), ::core::include_bytes!({})),\n        {}\n    );\n",
+                rust_string(&relative(src, &f.file).to_string_lossy().replace('\\', "/")),
+                // The message of an assert is a format: a brace is written twice.
+                rust_string(&said.replace('{', "{{").replace('}', "}}")),
             )
         })
         .collect();
     format!(
         r#"
 // The digest of the game's code compiled here, read by the development mode (a module of other files is refused).
-pub mod sources_digest;
 #[cfg_attr(target_arch = "wasm32", link_section = "gripforge.sources")]
 #[cfg_attr(not(target_arch = "wasm32"), no_mangle)]
 #[used]
-pub static GRIPFORGE_SOURCES: [u8; sources_digest::DIGEST_LEN] = sources_digest::digest(&[
-{files}]);
-"#
+pub static GRIPFORGE_SOURCES: [u8; {len}] = *b"{digest}";
+
+// It is the one of the files as gripforge-build read them: they are still the same.
+const _: () = {{
+{checks}
+{SAME_RS}}};
+"#,
+        len = digest.len(),
+        digest = String::from_utf8_lossy(&digest),
     )
 }
 
+/// The module of `lib.rs` that holds what the build writes beside the game's code ([`lib_rs`]).
+pub const BUILT: &str = "gripforge_built";
+
 /// `lib.rs`: the exports every kit module has, and the files of the game's code by path (`src`: the folder of lib.rs).
 /// `dev`: the module of the development mode (`--dev`), the game's code only: no `init_scene` (dev.builder poses).
+///
+/// The game's code puts names at the root of the crate: its files are modules there (`score.rs`), its `#[macro_export]`
+/// macros too, before Rust's own (`assert!`). With code, what the build writes is therefore in a module of its own
+/// ([`BUILT`]), where the names of the root are not seen, declared before the files: nor are their `#![macro_use]`.
 pub fn lib_rs(src: &Path, code: Option<&GameCode>, dev: bool) -> String {
     let sources: String = code
         .map(|c| {
             let mut out = String::from(
-                "\n// The game's code: the files project.gripforge declares in `sources`, taken by path (never copied, never written).\n",
+                "\n// The game's code: the files project.gripforge declares in `sources`, compiled where they are, by path (never written).\n",
             );
             for f in &c.sources {
                 out.push_str(&format!(
@@ -254,11 +286,29 @@ pub fn lib_rs(src: &Path, code: Option<&GameCode>, dev: bool) -> String {
                     f.module
                 ));
             }
-            out.push_str(&digest_rs(src, c));
             out
         })
         .unwrap_or_default();
     let init_scene = if dev { "" } else { "pub mod init_scene;\n" };
+    if let Some(c) = code {
+        return format!(
+            r#"{HEADER}
+//! The game's own module ({GAME_MODULE}) as a kit module built native and wasm on core/kit-guest.
+
+use gripforge_kit_guest::*;
+
+pub mod module;
+{init_scene}
+// What gripforge-build writes, apart and before the game's code: no name of the game's (a file, a macro) is taken for one of these.
+mod {BUILT} {{
+{digest}
+::gripforge_kit_guest::export_kit!(crate::module::module, ::core::env!("CARGO_PKG_VERSION"));
+::gripforge_kit_guest::common_memory!();
+}}
+{sources}"#,
+            digest = digest_rs(src, c),
+        );
+    }
     format!(
         r#"{HEADER}
 //! The game's own module ({GAME_MODULE}) as a kit module built native and wasm on core/kit-guest.
@@ -266,7 +316,7 @@ pub fn lib_rs(src: &Path, code: Option<&GameCode>, dev: bool) -> String {
 use gripforge_kit_guest::*;
 
 pub mod module;
-{init_scene}{sources}
+{init_scene}
 export_kit!(module::module, env!("CARGO_PKG_VERSION"));
 common_memory!();
 "#
@@ -340,7 +390,8 @@ impl KitModule for Game {{
 /// `module.rs` with the game's code: `game.main` poses each scene as without it, and hands every hook of the kit module
 /// contract to the module of the game the sources declare (a unit struct, stateless like every kit module: what it
 /// keeps lives in the host, `Kx::put` / the state of game.engine). Its `scene_enter` runs once the scene is posed, its
-/// `scene_exit` before it is given back. When the host calls each hook: docs/sources.md.
+/// `scene_exit` before it is given back. When the host calls each hook: docs/sources.md. Each is called by the trait
+/// (`KitModule::load(&GAME, …)`): a method of the same name on the struct itself would be taken first.
 pub fn delegated_module_rs(entry: &str, c: &GameCode) -> String {
     format!(
         r#"{HEADER}
@@ -377,78 +428,78 @@ impl KitModule for Game {{
         {id}
     }}
     fn services(&self) -> &'static [&'static str] {{
-        GAME.services()
+        KitModule::services(&GAME)
     }}
     fn services_for(&self, config: &Json) -> &'static [&'static str] {{
-        GAME.services_for(config)
+        KitModule::services_for(&GAME, config)
     }}
     fn validate(&self, project: &Json, config: &Json) -> Vec<Issue> {{
-        GAME.validate(project, config)
+        KitModule::validate(&GAME, project, config)
     }}
     fn setup(&self, kx: &mut Kx) {{
-        GAME.setup(kx)
+        KitModule::setup(&GAME, kx)
     }}
     fn ready(&self, kx: &mut Kx) {{
-        GAME.ready(kx)
+        KitModule::ready(&GAME, kx)
     }}
     fn update(&self, kx: &mut Kx, dt: f64) {{
-        GAME.update(kx, dt)
+        KitModule::update(&GAME, kx, dt)
     }}
     fn late_update(&self, kx: &mut Kx, dt: f64) {{
-        GAME.late_update(kx, dt)
+        KitModule::late_update(&GAME, kx, dt)
     }}
     fn update_idle(&self, kx: &mut Kx, dt: f64) {{
-        GAME.update_idle(kx, dt)
+        KitModule::update_idle(&GAME, kx, dt)
     }}
     fn teardown(&self, kx: &mut Kx) {{
-        GAME.teardown(kx)
+        KitModule::teardown(&GAME, kx)
     }}
     fn on_event(&self, kx: &mut Kx, tag: &str, ev: &GameEvent) {{
-        GAME.on_event(kx, tag, ev)
+        KitModule::on_event(&GAME, kx, tag, ev)
     }}
     fn on_timer(&self, kx: &mut Kx, tag: &str, data: &Json) {{
-        GAME.on_timer(kx, tag, data)
+        KitModule::on_timer(&GAME, kx, tag, data)
     }}
     fn action(&self, kx: &mut Kx, verb: &str, args: &Json, ev: Option<&GameEvent>) {{
-        GAME.action(kx, verb, args, ev)
+        KitModule::action(&GAME, kx, verb, args, ev)
     }}
     fn condition(&self, kx: &mut Kx, verb: &str, args: &Json, ev: Option<&GameEvent>) -> bool {{
-        GAME.condition(kx, verb, args, ev)
+        KitModule::condition(&GAME, kx, verb, args, ev)
     }}
     fn spawn(&self, kx: &mut Kx, spec: &Json) -> Option<String> {{
-        GAME.spawn(kx, spec)
+        KitModule::spawn(&GAME, kx, spec)
     }}
     fn call(&self, kx: &mut Kx, capability: &str, method: &str, args: &[Json]) -> Result<Json, String> {{
-        GAME.call(kx, capability, method, args)
+        KitModule::call(&GAME, kx, capability, method, args)
     }}
     fn call_typed(&self, kx: &mut Kx, capability: &str, method: &str, args: &[Arg]) -> Option<Result<Ret, String>> {{
-        GAME.call_typed(kx, capability, method, args)
+        KitModule::call_typed(&GAME, kx, capability, method, args)
     }}
     fn save(&self, kx: &mut Kx) -> Option<Json> {{
-        GAME.save(kx)
+        KitModule::save(&GAME, kx)
     }}
     fn load(&self, kx: &mut Kx, data: &Json) {{
-        GAME.load(kx, data)
+        KitModule::load(&GAME, kx, data)
     }}
     fn component(&self, kx: &mut Kx, name: &str, entity: &str, value: &Json, instance: &Json) {{
-        GAME.component(kx, name, entity, value, instance)
+        KitModule::component(&GAME, kx, name, entity, value, instance)
     }}
     fn on_var(&self, kx: &mut Kx, tag: &str, path: &str, value: Option<&Json>, prev: Option<&Json>) {{
-        GAME.on_var(kx, tag, path, value, prev)
+        KitModule::on_var(&GAME, kx, tag, path, value, prev)
     }}
     fn callback(&self, kx: &mut Kx, name: &str, args: &[Json]) -> Result<Json, String> {{
-        GAME.callback(kx, name, args)
+        KitModule::callback(&GAME, kx, name, args)
     }}
 
     fn scene_enter(&self, kx: &mut Kx, scene: &Json) {{
         if let Some(posed) = crate::{entry}(kx, scene["id"].as_str().unwrap_or("")) {{
             POSED.with(|p| p.borrow_mut().push(posed));
         }}
-        GAME.scene_enter(kx, scene)
+        KitModule::scene_enter(&GAME, kx, scene)
     }}
 
     fn scene_exit(&self, kx: &mut Kx, scene: &Json) {{
-        GAME.scene_exit(kx, scene);
+        KitModule::scene_exit(&GAME, kx, scene);
         let id = scene["id"].as_str().unwrap_or("");
         let posed = POSED.with(|p| {{
             let mut p = p.borrow_mut();
@@ -501,11 +552,11 @@ pub fn module() -> Rc<dyn KitModule> {{
 }}
 
 {hooks}    fn scene_enter(&self, kx: &mut Kx, scene: &Json) {{
-        GAME.scene_enter(kx, scene)
+        KitModule::scene_enter(&GAME, kx, scene)
     }}
 
     fn scene_exit(&self, kx: &mut Kx, scene: &Json) {{
-        GAME.scene_exit(kx, scene)
+        KitModule::scene_exit(&GAME, kx, scene)
     }}
 }}
 "#,
@@ -553,7 +604,8 @@ pub struct Code<'a> {
     pub dev: bool,
 }
 
-/// Every file this module may write in the crate, beside `src/init_scene/`.
+/// Every file this module may write in the crate, or wrote (`sources_digest.rs`, before 0.2.0), beside `src/init_scene/`
+/// and `src/sources/`.
 const WRITTEN: &[&str] = &[
     "Cargo.toml",
     "kit.api.json",
@@ -577,10 +629,11 @@ pub fn foreign(dir: &Path) -> Option<PathBuf> {
         all
     };
     let (src, scenes) = (dir.join("src"), dir.join("src/init_scene"));
+    let read = src.join(AS_READ);
     let mut all = inside(dir);
     all.extend(inside(&src));
     all.into_iter().find(|p| {
-        let folder = *p == src || *p == scenes || *p == dir.join("target");
+        let folder = *p == src || *p == scenes || *p == read || *p == dir.join("target");
         let file = *p == dir.join("Cargo.lock") || WRITTEN.iter().any(|w| *p == dir.join(w));
         !(folder && p.is_dir() || file && p.is_file())
     })
@@ -604,6 +657,7 @@ pub fn write_crate(
     } = code;
     std::fs::create_dir_all(dir)?;
     let _ = std::fs::remove_dir_all(dir.join("src/init_scene"));
+    let _ = std::fs::remove_dir_all(dir.join("src").join(AS_READ));
     for f in WRITTEN {
         let _ = std::fs::remove_file(dir.join(f));
     }
@@ -637,9 +691,10 @@ pub fn write_crate(
     ]
     .map(String::from)
     .to_vec();
-    if code.is_some() {
-        write(&dir.join("src/sources_digest.rs"), DIGEST_RS)?;
-        files.push("src/sources_digest.rs".into());
+    for (i, f) in code.iter().flat_map(|c| c.sources.iter().enumerate()) {
+        let at = format!("src/{AS_READ}/{i}.txt");
+        write(&dir.join(&at), &f.text)?;
+        files.push(at);
     }
     if dev {
         return Ok(files);
