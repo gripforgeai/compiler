@@ -12,7 +12,9 @@ pub mod crate_gen;
 pub mod hud;
 pub mod json;
 pub mod project;
+pub mod reach;
 pub mod report;
+pub mod rust_reads;
 pub mod sources;
 /// The digest of the game's code: the crate `gripforge-sources-digest` of this repository (its one copy).
 pub use gripforge_sources_digest as sources_digest;

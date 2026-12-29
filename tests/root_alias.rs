@@ -1,7 +1,8 @@
 //! gripforge-build reads a file included from the root (`#tests/…`, a root alias of the format) where the kits
 //! repository's readers read it: under the folder its package.json `imports` names, never beside the project.
 
-use gripforge_compiler::project::project_files;
+use gripforge_compiler::project::{project_files, project_files_in};
+use gripforge_compiler::reach::Reach;
 use serde_json::json;
 
 #[test]
@@ -23,7 +24,12 @@ fn an_include_from_the_root_is_read_from_the_root_of_the_repository() {
     std::fs::write(base.join("tests/salles/scenes/room.json"), room.to_string()).unwrap();
     let project = json!({ "id": "demo",
         "includes": [{ "file": "#tests/salles/banc.gripforge", "as": "banc" }] });
-    let files = project_files(&project, &demo).unwrap();
+    // The root is above the project: only who runs the compiler opens it (`--root`), never the project.
+    let e = project_files(&project, &demo).unwrap_err().0;
+    assert_eq!(e["code"], "path_refused", "{e}");
+    assert_eq!(e["field"], "includes[0].file", "{e}");
+    let reach = Reach::with(&demo, std::slice::from_ref(&base)).unwrap();
+    let files = project_files_in(&project, &reach).unwrap();
     assert_eq!(files.get("#tests/salles/banc.gripforge"), Some(&salle));
     assert_eq!(files.get("#tests/salles/scenes/room.json"), Some(&room));
     std::fs::remove_dir_all(&base).unwrap();

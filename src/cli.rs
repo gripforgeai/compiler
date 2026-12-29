@@ -2,14 +2,14 @@
 //! checked, 1 the project has errors, 2 a wrong command line) and writes through `out` / `err`, so that the tests run
 //! it in process.
 //!
-//!   gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--sdk <dir>] [--sdk-rev <rev>]
+//!   gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--root <dir>]... [--sdk <dir>] [--sdk-rev <rev>]
 //!                   [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]
 
 use crate::build::{build, BuildOptions};
 use serde_json::Value as Json;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--sdk <dir>] [--sdk-rev <rev>] [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]";
+pub const USAGE: &str = "usage: gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--root <dir>]... [--sdk <dir>] [--sdk-rev <rev>] [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]";
 
 /// What a command line asks.
 #[derive(Debug, Default, PartialEq)]
@@ -17,6 +17,8 @@ pub struct Args {
     pub project: Option<String>,
     pub out: Option<String>,
     pub kits_path: Option<String>,
+    /// `--root <dir>`, repeatable: the folders out of the project it may read (crate::reach).
+    pub roots: Vec<String>,
     pub sdk: Option<String>,
     pub sdk_rev: Option<String>,
     pub check: bool,
@@ -42,6 +44,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         match x.as_str() {
             "--out" => a.out = Some(value(x)?),
             "--kits-path" => a.kits_path = Some(value(x)?),
+            "--root" => a.roots.push(value(x)?),
             "--sdk" => a.sdk = Some(value(x)?),
             "--sdk-rev" => a.sdk_rev = Some(value(x)?),
             "--check" => a.check = true,
@@ -89,6 +92,7 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
         let answer = crate::build::resolved(&BuildOptions {
             project: a.project.map(PathBuf::from),
             kits_path: a.kits_path.map(PathBuf::from),
+            roots: a.roots.into_iter().map(PathBuf::from).collect(),
             ..Default::default()
         });
         out(&crate::json::pretty(&answer));
@@ -98,6 +102,7 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
         project: a.project.map(PathBuf::from),
         out: a.out.map(PathBuf::from),
         kits_path: a.kits_path.map(PathBuf::from),
+        roots: a.roots.into_iter().map(PathBuf::from).collect(),
         sdk: a.sdk.map(PathBuf::from),
         sdk_rev: a.sdk_rev,
         lenient: a.lenient,

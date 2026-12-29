@@ -9,6 +9,8 @@
 //! `projectHudFiles`). The asset themes of core.webui's config (`themePreset: "<id>@<range>"`, `themes`) are found by
 //! the same rule (key `theme:<id>`, `theme_slots_of`), their folder written in `themes` as `{ asset, file }`.
 
+use crate::project::BuildError;
+use crate::reach::{normalize, refused, Reach};
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -116,9 +118,15 @@ pub fn project_folders(project_dir: &Path, from_dir: &Path, id: &str) -> [PathBu
 }
 
 /// The slots of the project file `file` and the files it includes, read from the disk: `(key, spec, folder of the file)`.
-fn slots(file: &Path, seen: &mut BTreeSet<PathBuf>, out: &mut Vec<(String, String, PathBuf)>) {
+/// A file out of `reach` is not read (the reading of the project refuses it: crate::project).
+fn slots(
+    reach: &Reach,
+    file: &Path,
+    seen: &mut BTreeSet<PathBuf>,
+    out: &mut Vec<(String, String, PathBuf)>,
+) {
     let file = normalize(file);
-    if !seen.insert(file.clone()) {
+    if !matches!(reach.at(&file), Ok(Some(_))) || !seen.insert(file.clone()) {
         return;
     }
     let Ok(doc) = std::fs::read_to_string(&file)
@@ -133,6 +141,7 @@ fn slots(file: &Path, seen: &mut BTreeSet<PathBuf>, out: &mut Vec<(String, Strin
     // of a reader of a disk), as module-kits' build (game-hud.mjs `includedFile`) and the page (dev-hud.mjs, `dataUrl`).
     for inc in includes {
         slots(
+            reach,
             &gripforge_scene_format::path::on_disk(&dir, &inc),
             seen,
             out,
@@ -140,13 +149,49 @@ fn slots(file: &Path, seen: &mut BTreeSet<PathBuf>, out: &mut Vec<(String, Strin
     }
 }
 
-/// Gives each such slot of `game` (changed in place) its folder, relative to `out` (the folder of game.json); answers
-/// the slots given, `(key, file)`.
+/// Refuses a slot whose asset would be looked for out of `reach`: an id that climbs (`../x`), a folder that is a link.
+pub fn check(reach: &Reach, project_file: &Path) -> Result<(), BuildError> {
+    let mut found = Vec::new();
+    slots(reach, project_file, &mut BTreeSet::new(), &mut found);
+    for (key, spec, from_dir) in found {
+        let id = spec.split('@').next().unwrap_or(&spec);
+        for folder in project_folders(reach.dir(), &from_dir, id) {
+            // By its text first: `hud/../../x` leaves the project whether `hud/` is there or not.
+            let why = match reach.at(&folder) {
+                Err(why) => why,
+                Ok(_) => match reach.at(&folder.join("passport.json")) {
+                    Err(why) => why,
+                    Ok(_) => continue,
+                },
+            };
+            let field = match key.strip_prefix(THEME_KEY) {
+                Some(_) => "installed.core.webui.config.themes".to_string(),
+                None => format!("installed.core.webui.config.hud.{key}.asset"),
+            };
+            return Err(refused(None, &field, &spec, why));
+        }
+    }
+    Ok(())
+}
+
+/// [`own_hud_files_in`] for a project that reads its own folder only.
 pub fn own_hud_files(project_file: &Path, out: &Path, game: &mut Json) -> Vec<(String, String)> {
+    let dir = normalize(project_file.parent().unwrap_or(Path::new(".")));
+    own_hud_files_in(&Reach::project(&dir), project_file, out, game)
+}
+
+/// Gives each such slot of `game` (changed in place) its folder, relative to `out` (the folder of game.json); answers
+/// the slots given, `(key, file)`. A folder out of `reach` is never given ([`check`] says it).
+pub fn own_hud_files_in(
+    reach: &Reach,
+    project_file: &Path,
+    out: &Path,
+    game: &mut Json,
+) -> Vec<(String, String)> {
     let mut given: Vec<(String, String)> = Vec::new();
     let project_dir = normalize(project_file.parent().unwrap_or(Path::new(".")));
     let mut found = Vec::new();
-    slots(project_file, &mut BTreeSet::new(), &mut found);
+    slots(reach, project_file, &mut BTreeSet::new(), &mut found);
     let Some(config) = game
         .pointer_mut("/project/installed")
         .and_then(Json::as_array_mut)
@@ -167,7 +212,10 @@ pub fn own_hud_files(project_file: &Path, out: &Path, game: &mut Json) -> Vec<(S
         let folder = || {
             project_folders(&project_dir, &from_dir, id)
                 .into_iter()
-                .find(|f| f.join("passport.json").is_file())
+                .find(|f| {
+                    let passport = reach.at(&f.join("passport.json"));
+                    matches!(passport, Ok(Some(p)) if p.is_file())
+                })
                 .map(|f| format!("{}/", relative(&normalize(&f), &normalize(out))))
         };
         // An asset theme: its folder goes in `themes` as `{ asset, file }` (core.webui's theme-assets.mjs reads it there).
@@ -207,26 +255,6 @@ pub fn own_hud_files(project_file: &Path, out: &Path, game: &mut Json) -> Vec<(S
         given.push((key, file));
     }
     given
-}
-
-/// `p` absolute, without `.` nor `..` (lexically: the folders may not exist yet).
-fn normalize(p: &Path) -> PathBuf {
-    let abs = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        std::env::current_dir().unwrap_or_default().join(p)
-    };
-    let mut out = PathBuf::new();
-    for c in abs.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            c => out.push(c.as_os_str()),
-        }
-    }
-    out
 }
 
 /// `target` relative to `base` (both normalized), with `/` separators.
@@ -314,7 +342,13 @@ mod tests {
         std::fs::write(&project, doc.to_string()).unwrap();
         asset(&d.join("tests/parts/hud/demo.npm.side"), "demo.npm.side");
         let mut g = json!({ "project": { "installed": [{ "id": "core.webui", "config": { "hud": { "game/side": { "asset": "demo.npm.side@^1" } } } }] } });
-        let given = own_hud_files(&project, &d.join("games/one/.build"), &mut g);
+        let out = d.join("games/one/.build");
+        assert!(
+            own_hud_files(&project, &out, &mut g).is_empty(),
+            "the root is above the project: read when the caller gives it only"
+        );
+        let reach = Reach::with(&d.join("games/one"), std::slice::from_ref(&d)).unwrap();
+        let given = own_hud_files_in(&reach, &project, &out, &mut g);
         assert_eq!(
             given,
             vec![(
