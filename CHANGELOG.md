@@ -1,6 +1,6 @@
 # Changes
 
-## [Unreleased] (0.1.2)
+## [0.2.0]
 
 - **`gripforge-build export`: a project becomes a playable archive, nothing compiled** (`src/export/`). Target `web`: the
   kits, the page and the player already built in an SDK (`--sdk`), the game's data and the files they name, in one zip

@@ -6,7 +6,7 @@
 [package]
 name = "gripforge-compiler"
 description = "gripforge project build: compiles a GripForge project into a game, native and wasm."
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.99"
 license = "MIT"
@@ -19,9 +19,9 @@ path = "src/main.rs"
 
 [dependencies]
 serde_json = { workspace = true }
-gripforge-scene-format = { path = "crates/scene-format", version = "0.1.1" }
+gripforge-scene-format = { path = "crates/scene-format", version = "0.2.0" }
 # The digest of the game's code: its one copy (the kits repository imports it by git, pinned).
-gripforge-sources-digest = { path = "crates/sources-digest", version = "0.1.1" }
+gripforge-sources-digest = { path = "crates/sources-digest", version = "0.2.0" }
 ureq = "2"
 sha2 = "0.10"
 base64 = "0.22"

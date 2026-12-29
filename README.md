@@ -31,7 +31,7 @@ shows.
 | macOS arm64 (Apple silicon) | `gripforge-build-X.Y.Z-aarch64-apple-darwin.tar.gz` |
 
 ```sh
-v=0.1.0; t=x86_64-unknown-linux-gnu        # your version and platform
+v=0.2.0; t=x86_64-unknown-linux-gnu        # your version and platform
 curl -LO https://github.com/gripforgeai/compiler/releases/download/v$v/gripforge-build-$v-$t.tar.gz
 curl -LO https://github.com/gripforgeai/compiler/releases/download/v$v/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
@@ -156,7 +156,7 @@ kit was read from, by a path relative to `.build/game`, at the exact version of 
 gripforge-kit-access-core-light = { path = "../../kits/core_light/access/rust", version = "=1.0.0" }
 
 [patch.crates-io]
-gripforge-kit-access = { git = "https://github.com/gripforgeai/compiler", tag = "v0.1.1" }  # or the --sdk path
+gripforge-kit-access = { git = "https://github.com/gripforgeai/compiler", tag = "v0.2.0" }  # or the --sdk path
 ```
 
 The accessors ask for the common part (`gripforge-kit-access`: `Host`, `Spec`, `Posed`) by version only; the
@@ -173,8 +173,8 @@ repository, [`sdk/`](sdk/README.md), copied from the kits repository at the revi
 compiler's tag, so a game builds with nothing but this public repository and the kits downloaded into the project:
 
 ```toml
-gripforge-kit-guest = { git = "https://github.com/gripforgeai/compiler", tag = "v0.1.1" }
-gripforge-kit-access = { git = "https://github.com/gripforgeai/compiler", tag = "v0.1.1", features = ["guest"] }
+gripforge-kit-guest = { git = "https://github.com/gripforgeai/compiler", tag = "v0.2.0" }
+gripforge-kit-access = { git = "https://github.com/gripforgeai/compiler", tag = "v0.2.0", features = ["guest"] }
 ```
 
 `--sdk <dir>` takes them by path, `--sdk-rev` (or `GRIPFORGE_SDK_REV`) another revision, `GRIPFORGE_SDK_GIT` another

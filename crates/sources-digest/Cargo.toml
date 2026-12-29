@@ -5,7 +5,7 @@
 [package]
 name = "gripforge-sources-digest"
 description = "The digest of the game's code of a GripForge project: FNV-1a 64 over the declared source files, const fn."
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.99"
 license = "MIT"
