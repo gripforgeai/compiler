@@ -5,7 +5,7 @@
 //! [`crate::reach`]: a project reads its own folder, and the folders its caller gives.
 
 use crate::reach::{refused, shape_error, Reach};
-use gripforge_scene_format::include;
+use gripforge_scene_format::{include, private};
 use serde_json::{json, Map, Value as Json};
 use std::path::{Path, PathBuf};
 
@@ -365,7 +365,8 @@ fn written_paths(doc: &Json) -> Vec<(String, String)> {
     out
 }
 
-/// Every `scene` of a node of type `scene` under `v`, in the order met (pushed so that the first is read first).
+/// Every `scene` of a node of type `scene` under `v`, in the order met (pushed so that the first is read first). A note of
+/// the author ([`private::SCENE`]) opens nothing: what only it names would be carried to the players.
 fn walk(v: &Json, todo: &mut Vec<String>) {
     let mut found = Vec::new();
     fn visit(v: &Json, found: &mut Vec<String>) {
@@ -377,7 +378,9 @@ fn walk(v: &Json, todo: &mut Vec<String>) {
                         found.push(s.to_string());
                     }
                 }
-                o.values().for_each(|x| visit(x, found));
+                o.iter()
+                    .filter(|(k, _)| !private::SCENE.contains(&k.as_str()))
+                    .for_each(|(_, x)| visit(x, found));
             }
             _ => {}
         }
