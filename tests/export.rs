@@ -362,6 +362,101 @@ fn both_targets_at_once_or_none() {
 }
 
 #[test]
+fn an_archive_that_cannot_be_written_leaves_none() {
+    let root = tmp("write-failed");
+    sdk(&root);
+    let dir = game(&root, &project());
+    let list = || -> Vec<String> {
+        let mut l: Vec<_> = std::fs::read_dir(root.join("o"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        l.sort();
+        l
+    };
+    // The second one meets a folder: where it goes, then where it is written first.
+    for taken in [
+        format!("small-1.2.0-{SERVER}.zip"),
+        format!("small-1.2.0-{SERVER}.zip.part"),
+    ] {
+        put(&root, &format!("o/{taken}/mine.txt"), "mine");
+        let r = run_for(&root, &dir, "o", &["web", SERVER]);
+        assert!(r.archives.is_empty() && codes(&r).contains(&"write_failed"));
+        assert_eq!(list(), std::slice::from_ref(&taken));
+        assert!(root.join("o").join(&taken).join("mine.txt").is_file());
+        std::fs::remove_dir_all(root.join("o").join(taken)).unwrap();
+    }
+    assert!(run_for(&root, &dir, "o", &["web", SERVER]).ok);
+    assert_eq!(list().len(), 2, "nothing is left beside: {:?}", list());
+}
+
+#[test]
+fn the_folder_of_an_export_removes_nothing_it_did_not_write() {
+    let root = tmp("folder");
+    sdk(&root);
+    let dir = game(&root, &project());
+    let run = || {
+        export(&ExportOptions {
+            project: Some(dir.clone()),
+            out: Some(root.join("o")),
+            sdk: Some(root.join("sdk")),
+            targets: vec!["web".into(), SERVER.into()],
+            folder: true,
+            ..Default::default()
+        })
+    };
+    // A folder of its owner, where a content is written first or where it goes.
+    for taken in ["web.part", &format!("{SERVER}.part"), "web", SERVER] {
+        put(&root, &format!("o/{taken}/mine.txt"), "mine");
+        let r = run();
+        assert!(r.archives.is_empty() && codes(&r).contains(&"write_failed"));
+        assert!(root.join("o").join(taken).join("mine.txt").is_file());
+        let left = std::fs::read_dir(root.join("o")).unwrap().count();
+        assert_eq!(left, 1, "{taken}");
+        std::fs::remove_dir_all(root.join("o").join(taken)).unwrap();
+    }
+    // Twice: the second replaces the folders of the first.
+    for _ in 0..2 {
+        let r = run();
+        assert!(r.ok, "{:#?}", r.issues);
+        assert_eq!(std::fs::read_dir(root.join("o")).unwrap().count(), 4);
+        assert!(root.join("o").join(SERVER).join("export.json").is_file());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_export_stopped_half_way_says_what_it_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tmp("half-way");
+    sdk(&root);
+    let dir = game(&root, &project());
+    let web = root.join("o/web");
+    let mode = |m: u32| std::fs::set_permissions(&web, PermissionsExt::from_mode(m)).unwrap();
+    put(&root, "o/web/export.json", "{}");
+    mode(0o555);
+    // The administrator of the machine writes everywhere: nothing to see then.
+    if std::fs::write(web.join("probe"), "").is_ok() {
+        return;
+    }
+    let r = export(&ExportOptions {
+        project: Some(dir),
+        out: Some(root.join("o")),
+        sdk: Some(root.join("sdk")),
+        targets: vec!["web".into()],
+        folder: true,
+        ..Default::default()
+    });
+    mode(0o755);
+    assert!(!r.ok && r.archives.is_empty());
+    let said = r.issues.last().unwrap()["message"].as_str().unwrap();
+    assert!(
+        said.contains("Already replaced") && said.contains("small-1.2.0-web.zip"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_server_archive_changed_after_the_export_is_refused() {
     let root = tmp("server-changed");
     sdk(&root);
@@ -385,6 +480,12 @@ fn a_server_archive_changed_after_the_export_is_refused() {
         f.remove("game/models/tree.glb");
     };
     assert_eq!(codes_of(&without), ["file_missing"]);
+    let noted = |f: &mut Files| {
+        let mut g = json_in(f, "game/game.json");
+        g["project"]["data"]["studio"] = json!({ "idea": "PRIVATE" });
+        f.insert("game/game.json".into(), g.to_string().into_bytes());
+    };
+    assert_eq!(codes_of(&noted), ["private_in_export"]);
 }
 
 /// A project an editor worked on: the idea of its author, the plan, the chat, the drafts and the notes of a rule.
@@ -412,12 +513,16 @@ fn the_work_of_the_author_is_never_published() {
     let r = run(&root, &dir, "o");
     let good = archive(&r);
     let files = unzip(&good);
-    for (path, b) in &files {
-        assert!(!String::from_utf8_lossy(b).contains("PRIVATE"), "{path}");
-    }
-    // What only the notes name stays with them.
-    for f in ["unused", "game-plan"] {
-        assert!(!files.keys().any(|p| p.contains(f)), "{f}");
+    let server = archive(&run_for(&root, &dir, "s", &[SERVER]));
+    assert!(checked(&server).ok);
+    for files in [&files, &unzip(&server)] {
+        for (path, b) in files {
+            assert!(!String::from_utf8_lossy(b).contains("PRIVATE"), "{path}");
+        }
+        // What only the notes name stays with them.
+        for f in ["unused", "game-plan"] {
+            assert!(!files.keys().any(|p| p.contains(f)), "{f}");
+        }
     }
     let data = &json_in(&files, "game/game.json")["project"]["data"];
     assert_eq!(data["scripts"][0]["id"], "rune_a", "the rule itself plays");
