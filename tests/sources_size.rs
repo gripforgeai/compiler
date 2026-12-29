@@ -48,7 +48,7 @@ fn compile(d: &Path) -> Result<Vec<u8>, String> {
     let src = d.join(".build/dev/game/src");
     let lib = std::fs::read_to_string(src.join("lib.rs")).unwrap();
     let from = lib.find("// The digest of the game's code").unwrap();
-    let to = lib.find("export_kit!").unwrap();
+    let to = lib.find("::gripforge_kit_guest::export_kit!").unwrap();
     let cut = format!(
         "#[path = \"../../../../code/big.rs\"]\npub mod big;\n{}",
         &lib[from..to]

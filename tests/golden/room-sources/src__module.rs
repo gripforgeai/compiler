@@ -32,78 +32,78 @@ impl KitModule for Game {
         "game.main"
     }
     fn services(&self) -> &'static [&'static str] {
-        GAME.services()
+        KitModule::services(&GAME)
     }
     fn services_for(&self, config: &Json) -> &'static [&'static str] {
-        GAME.services_for(config)
+        KitModule::services_for(&GAME, config)
     }
     fn validate(&self, project: &Json, config: &Json) -> Vec<Issue> {
-        GAME.validate(project, config)
+        KitModule::validate(&GAME, project, config)
     }
     fn setup(&self, kx: &mut Kx) {
-        GAME.setup(kx)
+        KitModule::setup(&GAME, kx)
     }
     fn ready(&self, kx: &mut Kx) {
-        GAME.ready(kx)
+        KitModule::ready(&GAME, kx)
     }
     fn update(&self, kx: &mut Kx, dt: f64) {
-        GAME.update(kx, dt)
+        KitModule::update(&GAME, kx, dt)
     }
     fn late_update(&self, kx: &mut Kx, dt: f64) {
-        GAME.late_update(kx, dt)
+        KitModule::late_update(&GAME, kx, dt)
     }
     fn update_idle(&self, kx: &mut Kx, dt: f64) {
-        GAME.update_idle(kx, dt)
+        KitModule::update_idle(&GAME, kx, dt)
     }
     fn teardown(&self, kx: &mut Kx) {
-        GAME.teardown(kx)
+        KitModule::teardown(&GAME, kx)
     }
     fn on_event(&self, kx: &mut Kx, tag: &str, ev: &GameEvent) {
-        GAME.on_event(kx, tag, ev)
+        KitModule::on_event(&GAME, kx, tag, ev)
     }
     fn on_timer(&self, kx: &mut Kx, tag: &str, data: &Json) {
-        GAME.on_timer(kx, tag, data)
+        KitModule::on_timer(&GAME, kx, tag, data)
     }
     fn action(&self, kx: &mut Kx, verb: &str, args: &Json, ev: Option<&GameEvent>) {
-        GAME.action(kx, verb, args, ev)
+        KitModule::action(&GAME, kx, verb, args, ev)
     }
     fn condition(&self, kx: &mut Kx, verb: &str, args: &Json, ev: Option<&GameEvent>) -> bool {
-        GAME.condition(kx, verb, args, ev)
+        KitModule::condition(&GAME, kx, verb, args, ev)
     }
     fn spawn(&self, kx: &mut Kx, spec: &Json) -> Option<String> {
-        GAME.spawn(kx, spec)
+        KitModule::spawn(&GAME, kx, spec)
     }
     fn call(&self, kx: &mut Kx, capability: &str, method: &str, args: &[Json]) -> Result<Json, String> {
-        GAME.call(kx, capability, method, args)
+        KitModule::call(&GAME, kx, capability, method, args)
     }
     fn call_typed(&self, kx: &mut Kx, capability: &str, method: &str, args: &[Arg]) -> Option<Result<Ret, String>> {
-        GAME.call_typed(kx, capability, method, args)
+        KitModule::call_typed(&GAME, kx, capability, method, args)
     }
     fn save(&self, kx: &mut Kx) -> Option<Json> {
-        GAME.save(kx)
+        KitModule::save(&GAME, kx)
     }
     fn load(&self, kx: &mut Kx, data: &Json) {
-        GAME.load(kx, data)
+        KitModule::load(&GAME, kx, data)
     }
     fn component(&self, kx: &mut Kx, name: &str, entity: &str, value: &Json, instance: &Json) {
-        GAME.component(kx, name, entity, value, instance)
+        KitModule::component(&GAME, kx, name, entity, value, instance)
     }
     fn on_var(&self, kx: &mut Kx, tag: &str, path: &str, value: Option<&Json>, prev: Option<&Json>) {
-        GAME.on_var(kx, tag, path, value, prev)
+        KitModule::on_var(&GAME, kx, tag, path, value, prev)
     }
     fn callback(&self, kx: &mut Kx, name: &str, args: &[Json]) -> Result<Json, String> {
-        GAME.callback(kx, name, args)
+        KitModule::callback(&GAME, kx, name, args)
     }
 
     fn scene_enter(&self, kx: &mut Kx, scene: &Json) {
         if let Some(posed) = crate::init_scene::enter(kx, scene["id"].as_str().unwrap_or("")) {
             POSED.with(|p| p.borrow_mut().push(posed));
         }
-        GAME.scene_enter(kx, scene)
+        KitModule::scene_enter(&GAME, kx, scene)
     }
 
     fn scene_exit(&self, kx: &mut Kx, scene: &Json) {
-        GAME.scene_exit(kx, scene);
+        KitModule::scene_exit(&GAME, kx, scene);
         let id = scene["id"].as_str().unwrap_or("");
         let posed = POSED.with(|p| {
             let mut p = p.borrow_mut();

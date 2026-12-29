@@ -6,11 +6,8 @@ use gripforge_kit_guest::*;
 pub mod module;
 pub mod init_scene;
 
-// The game's code: the files project.gripforge declares in `sources`, compiled where they are, by path (never written).
-#[path = "../../../rules.rs"]
-pub mod rules;
-#[path = "../../../code/score.rs"]
-pub mod score;
+// What gripforge-build writes, apart and before the game's code: no name of the game's (a file, a macro) is taken for one of these.
+mod gripforge_built {
 
 // The digest of the game's code compiled here, read by the development mode (a module of other files is refused).
 #[cfg_attr(target_arch = "wasm32", link_section = "gripforge.sources")]
@@ -20,12 +17,12 @@ pub static GRIPFORGE_SOURCES: [u8; 24] = *b"fnv1a64:4e6098722698a12c";
 
 // It is the one of the files as gripforge-build read them: they are still the same.
 const _: () = {
-    assert!(
-        same(include_bytes!("sources/0.txt"), include_bytes!("../../../rules.rs")),
+    ::core::assert!(
+        same(::core::include_bytes!("sources/0.txt"), ::core::include_bytes!("../../../rules.rs")),
         "rules.rs changed since gripforge-build read it: run gripforge-build again"
     );
-    assert!(
-        same(include_bytes!("sources/1.txt"), include_bytes!("../../../code/score.rs")),
+    ::core::assert!(
+        same(::core::include_bytes!("sources/1.txt"), ::core::include_bytes!("../../../code/score.rs")),
         "code/score.rs changed since gripforge-build read it: run gripforge-build again"
     );
 
@@ -69,5 +66,12 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
 }
 };
 
-export_kit!(module::module, env!("CARGO_PKG_VERSION"));
-common_memory!();
+::gripforge_kit_guest::export_kit!(crate::module::module, ::core::env!("CARGO_PKG_VERSION"));
+::gripforge_kit_guest::common_memory!();
+}
+
+// The game's code: the files project.gripforge declares in `sources`, compiled where they are, by path (never written).
+#[path = "../../../rules.rs"]
+pub mod rules;
+#[path = "../../../code/score.rs"]
+pub mod score;

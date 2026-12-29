@@ -173,14 +173,17 @@ fn the_declared_sources_are_modules_of_game_main_taken_by_path_never_written() {
         "{module}"
     );
     assert!(
-        module.contains("fn setup(&self, kx: &mut Kx) {\n        GAME.setup(kx)\n    }"),
+        module
+            .contains("fn setup(&self, kx: &mut Kx) {\n        KitModule::setup(&GAME, kx)\n    }"),
         "{module}"
     );
     // The scene is posed, then the game's code gets it; it gets the exit before what was posed is given back.
     let enter = &module[module.find("fn scene_enter").unwrap()..];
-    assert!(enter.find("init_scene::enter").unwrap() < enter.find("GAME.scene_enter").unwrap());
+    assert!(
+        enter.find("init_scene::enter").unwrap() < enter.find("KitModule::scene_enter").unwrap()
+    );
     let exit = &module[module.find("fn scene_exit").unwrap()..];
-    assert!(exit.find("GAME.scene_exit").unwrap() < exit.find("posed.leave").unwrap());
+    assert!(exit.find("KitModule::scene_exit").unwrap() < exit.find("posed.leave").unwrap());
     // The game the players load does not carry the sources: they are compiled into game.main.
     let game_json: Json =
         serde_json::from_str(&std::fs::read_to_string(d.join(".build/game.json")).unwrap())
@@ -342,7 +345,7 @@ fn the_dev_module_is_the_games_code_only_with_the_digest_of_its_files() {
     ] {
         assert!(module.contains(hook), "{hook}: {module}");
     }
-    assert!(module.contains("GAME.scene_enter(kx, scene)"));
+    assert!(module.contains("KitModule::scene_enter(&GAME, kx, scene)"));
     // Without code, --dev has nothing to compile.
     let empty = room_with(json!([]));
     let r = build(&BuildOptions {

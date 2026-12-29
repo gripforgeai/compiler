@@ -59,6 +59,7 @@ const RESERVED: &[&str] = &[
     "main",
     "module",
     "init_scene",
+    crate::crate_gen::BUILT,
     "host",
     "gripforge_kit_guest",
     "gripforge_kit_access",

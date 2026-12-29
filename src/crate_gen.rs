@@ -239,7 +239,7 @@ pub fn digest_rs(src: &Path, c: &GameCode) -> String {
         .map(|(i, (path, f))| {
             let said = format!("{path} changed since gripforge-build read it: run gripforge-build again");
             format!(
-                "    assert!(\n        same(include_bytes!(\"{AS_READ}/{i}.txt\"), include_bytes!({})),\n        {}\n    );\n",
+                "    ::core::assert!(\n        same(::core::include_bytes!(\"{AS_READ}/{i}.txt\"), ::core::include_bytes!({})),\n        {}\n    );\n",
                 rust_string(&relative(src, &f.file).to_string_lossy().replace('\\', "/")),
                 // The message of an assert is a format: a brace is written twice.
                 rust_string(&said.replace('{', "{{").replace('}', "}}")),
@@ -264,8 +264,15 @@ const _: () = {{
     )
 }
 
+/// The module of `lib.rs` that holds what the build writes beside the game's code ([`lib_rs`]).
+pub const BUILT: &str = "gripforge_built";
+
 /// `lib.rs`: the exports every kit module has, and the files of the game's code by path (`src`: the folder of lib.rs).
 /// `dev`: the module of the development mode (`--dev`), the game's code only: no `init_scene` (dev.builder poses).
+///
+/// The game's code puts names at the root of the crate: its files are modules there (`score.rs`), its `#[macro_export]`
+/// macros too, before Rust's own (`assert!`). With code, what the build writes is therefore in a module of its own
+/// ([`BUILT`]), where the names of the root are not seen, declared before the files: nor are their `#![macro_use]`.
 pub fn lib_rs(src: &Path, code: Option<&GameCode>, dev: bool) -> String {
     let sources: String = code
         .map(|c| {
@@ -279,11 +286,29 @@ pub fn lib_rs(src: &Path, code: Option<&GameCode>, dev: bool) -> String {
                     f.module
                 ));
             }
-            out.push_str(&digest_rs(src, c));
             out
         })
         .unwrap_or_default();
     let init_scene = if dev { "" } else { "pub mod init_scene;\n" };
+    if let Some(c) = code {
+        return format!(
+            r#"{HEADER}
+//! The game's own module ({GAME_MODULE}) as a kit module built native and wasm on core/kit-guest.
+
+use gripforge_kit_guest::*;
+
+pub mod module;
+{init_scene}
+// What gripforge-build writes, apart and before the game's code: no name of the game's (a file, a macro) is taken for one of these.
+mod {BUILT} {{
+{digest}
+::gripforge_kit_guest::export_kit!(crate::module::module, ::core::env!("CARGO_PKG_VERSION"));
+::gripforge_kit_guest::common_memory!();
+}}
+{sources}"#,
+            digest = digest_rs(src, c),
+        );
+    }
     format!(
         r#"{HEADER}
 //! The game's own module ({GAME_MODULE}) as a kit module built native and wasm on core/kit-guest.
@@ -291,7 +316,7 @@ pub fn lib_rs(src: &Path, code: Option<&GameCode>, dev: bool) -> String {
 use gripforge_kit_guest::*;
 
 pub mod module;
-{init_scene}{sources}
+{init_scene}
 export_kit!(module::module, env!("CARGO_PKG_VERSION"));
 common_memory!();
 "#
@@ -365,7 +390,8 @@ impl KitModule for Game {{
 /// `module.rs` with the game's code: `game.main` poses each scene as without it, and hands every hook of the kit module
 /// contract to the module of the game the sources declare (a unit struct, stateless like every kit module: what it
 /// keeps lives in the host, `Kx::put` / the state of game.engine). Its `scene_enter` runs once the scene is posed, its
-/// `scene_exit` before it is given back. When the host calls each hook: docs/sources.md.
+/// `scene_exit` before it is given back. When the host calls each hook: docs/sources.md. Each is called by the trait
+/// (`KitModule::load(&GAME, …)`): a method of the same name on the struct itself would be taken first.
 pub fn delegated_module_rs(entry: &str, c: &GameCode) -> String {
     format!(
         r#"{HEADER}
@@ -402,78 +428,78 @@ impl KitModule for Game {{
         {id}
     }}
     fn services(&self) -> &'static [&'static str] {{
-        GAME.services()
+        KitModule::services(&GAME)
     }}
     fn services_for(&self, config: &Json) -> &'static [&'static str] {{
-        GAME.services_for(config)
+        KitModule::services_for(&GAME, config)
     }}
     fn validate(&self, project: &Json, config: &Json) -> Vec<Issue> {{
-        GAME.validate(project, config)
+        KitModule::validate(&GAME, project, config)
     }}
     fn setup(&self, kx: &mut Kx) {{
-        GAME.setup(kx)
+        KitModule::setup(&GAME, kx)
     }}
     fn ready(&self, kx: &mut Kx) {{
-        GAME.ready(kx)
+        KitModule::ready(&GAME, kx)
     }}
     fn update(&self, kx: &mut Kx, dt: f64) {{
-        GAME.update(kx, dt)
+        KitModule::update(&GAME, kx, dt)
     }}
     fn late_update(&self, kx: &mut Kx, dt: f64) {{
-        GAME.late_update(kx, dt)
+        KitModule::late_update(&GAME, kx, dt)
     }}
     fn update_idle(&self, kx: &mut Kx, dt: f64) {{
-        GAME.update_idle(kx, dt)
+        KitModule::update_idle(&GAME, kx, dt)
     }}
     fn teardown(&self, kx: &mut Kx) {{
-        GAME.teardown(kx)
+        KitModule::teardown(&GAME, kx)
     }}
     fn on_event(&self, kx: &mut Kx, tag: &str, ev: &GameEvent) {{
-        GAME.on_event(kx, tag, ev)
+        KitModule::on_event(&GAME, kx, tag, ev)
     }}
     fn on_timer(&self, kx: &mut Kx, tag: &str, data: &Json) {{
-        GAME.on_timer(kx, tag, data)
+        KitModule::on_timer(&GAME, kx, tag, data)
     }}
     fn action(&self, kx: &mut Kx, verb: &str, args: &Json, ev: Option<&GameEvent>) {{
-        GAME.action(kx, verb, args, ev)
+        KitModule::action(&GAME, kx, verb, args, ev)
     }}
     fn condition(&self, kx: &mut Kx, verb: &str, args: &Json, ev: Option<&GameEvent>) -> bool {{
-        GAME.condition(kx, verb, args, ev)
+        KitModule::condition(&GAME, kx, verb, args, ev)
     }}
     fn spawn(&self, kx: &mut Kx, spec: &Json) -> Option<String> {{
-        GAME.spawn(kx, spec)
+        KitModule::spawn(&GAME, kx, spec)
     }}
     fn call(&self, kx: &mut Kx, capability: &str, method: &str, args: &[Json]) -> Result<Json, String> {{
-        GAME.call(kx, capability, method, args)
+        KitModule::call(&GAME, kx, capability, method, args)
     }}
     fn call_typed(&self, kx: &mut Kx, capability: &str, method: &str, args: &[Arg]) -> Option<Result<Ret, String>> {{
-        GAME.call_typed(kx, capability, method, args)
+        KitModule::call_typed(&GAME, kx, capability, method, args)
     }}
     fn save(&self, kx: &mut Kx) -> Option<Json> {{
-        GAME.save(kx)
+        KitModule::save(&GAME, kx)
     }}
     fn load(&self, kx: &mut Kx, data: &Json) {{
-        GAME.load(kx, data)
+        KitModule::load(&GAME, kx, data)
     }}
     fn component(&self, kx: &mut Kx, name: &str, entity: &str, value: &Json, instance: &Json) {{
-        GAME.component(kx, name, entity, value, instance)
+        KitModule::component(&GAME, kx, name, entity, value, instance)
     }}
     fn on_var(&self, kx: &mut Kx, tag: &str, path: &str, value: Option<&Json>, prev: Option<&Json>) {{
-        GAME.on_var(kx, tag, path, value, prev)
+        KitModule::on_var(&GAME, kx, tag, path, value, prev)
     }}
     fn callback(&self, kx: &mut Kx, name: &str, args: &[Json]) -> Result<Json, String> {{
-        GAME.callback(kx, name, args)
+        KitModule::callback(&GAME, kx, name, args)
     }}
 
     fn scene_enter(&self, kx: &mut Kx, scene: &Json) {{
         if let Some(posed) = crate::{entry}(kx, scene["id"].as_str().unwrap_or("")) {{
             POSED.with(|p| p.borrow_mut().push(posed));
         }}
-        GAME.scene_enter(kx, scene)
+        KitModule::scene_enter(&GAME, kx, scene)
     }}
 
     fn scene_exit(&self, kx: &mut Kx, scene: &Json) {{
-        GAME.scene_exit(kx, scene);
+        KitModule::scene_exit(&GAME, kx, scene);
         let id = scene["id"].as_str().unwrap_or("");
         let posed = POSED.with(|p| {{
             let mut p = p.borrow_mut();
@@ -526,11 +552,11 @@ pub fn module() -> Rc<dyn KitModule> {{
 }}
 
 {hooks}    fn scene_enter(&self, kx: &mut Kx, scene: &Json) {{
-        GAME.scene_enter(kx, scene)
+        KitModule::scene_enter(&GAME, kx, scene)
     }}
 
     fn scene_exit(&self, kx: &mut Kx, scene: &Json) {{
-        GAME.scene_exit(kx, scene)
+        KitModule::scene_exit(&GAME, kx, scene)
     }}
 }}
 "#,

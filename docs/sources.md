@@ -87,6 +87,8 @@ gripforge-build my-game --dev --sdk path/to/module-kits    # .build/dev/game: th
   gripforge-build again`. So cargo alone does not take a change of the code, `gripforge-build` comes before it. The size
   of the code never stops a compilation (10 MB: about a second). The digest is the custom section `gripforge.sources` of the wasm,
   the symbol `GRIPFORGE_SOURCES` of the native library. The built module (`.build/game`) carries it too.
+- **The names of the code are free**: what the build writes is in a module of its own of the crate (`gripforge_built`), so a
+  macro (`#[macro_export] macro_rules! assert`), a file or a method (`load`) of the game is never taken for one it uses.
 - The CLI compiles it (PROPOSAL to the CLI, gripforge#420: the place and the command are its choice): the wasm and
   `.build/dev/web/kit-modules.json` (module-kits `tools/kit-modules/game-module.mjs` is the reference), the native
   library and `.build/dev/native/`.
@@ -110,7 +112,7 @@ nothing is written.
 | `source_not_rust` | a file that is not `.rs` |
 | `source_duplicate` | the same file twice (also through `./` or a link), or two files whose names make the same module |
 | `source_missing` | the file is not there |
-| `source_name_invalid` | its name is not a free Rust module name: a keyword, `lib`, `main`, `module`, `init_scene`, `host`, `std`, `core`, `alloc`, `serde_json`, `gripforge_kit_guest`, `gripforge_kit_access`, or not letters, digits and `_` |
+| `source_name_invalid` | its name is not a free Rust module name: a keyword, `lib`, `main`, `module`, `init_scene`, `host`, `std`, `core`, `alloc`, `serde_json`, `gripforge_kit_guest`, `gripforge_kit_access`, `gripforge_built`, or not letters, digits and `_` |
 | `source_unreadable` | not UTF-8 |
 | `source_mod_undeclared` | the file declares `mod x;` (a file the project does not list): declare that file too, or write the module inline |
 | `sources_module_missing` | no source declares `pub struct X;` with `impl KitModule for X` |
