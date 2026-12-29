@@ -21,16 +21,16 @@ use serde_json::{json, Value as Json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "usage: gripforge-build check-compiled [<project.gripforge | folder>] [--target-dir <dir>]... [--out <dir>] [--dev] [--kits-path <dir>] [--sdk <dir>] [--allow-dir <dir>]... [--allow-env <NAME>]... [--json]
+pub const USAGE: &str = "usage: gripforge-build check-compiled [<project.gripforge | folder>] --target-dir <dir>... [--out <dir>] [--dev] [--kits-path <dir>] [--sdk <dir>] [--allow-dir <dir>]... [--allow-env <NAME>]... [--json]
          after cargo: refuses the compiled game when rustc read a file out of the project, the kits and the dependencies, or a
-         variable of the machine. --target-dir: where cargo wrote (default: target/ in the generated crate). --out, --dev,
-         --kits-path, --sdk: as given to the build.";
+         variable of the machine. --target-dir: where cargo wrote, a new folder out of the project. --out, --dev, --kits-path,
+         --sdk: as given to the build.";
 
 /// What the caller says of the compilation.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub project: Option<PathBuf>,
-    /// The folders cargo wrote in (default: `target/` in the crate of the game).
+    /// The folders cargo wrote in, out of the project: what is in it may have come with it. No default.
     pub targets: Vec<PathBuf>,
     pub out: Option<PathBuf>,
     pub dev: bool,
@@ -45,6 +45,8 @@ pub struct Options {
 /// What a `.d` of rustc holds.
 #[derive(Debug, Default, PartialEq)]
 pub struct DepInfo {
+    /// What rustc wrote: this list, the module, the library.
+    pub outputs: Vec<String>,
     pub files: Vec<String>,
     /// The variables asked, and whether they were set.
     pub env: Vec<(String, bool)>,
@@ -76,7 +78,10 @@ pub fn dep_info(text: &str) -> Result<Option<DepInfo>, &'static str> {
     if files.is_empty() || !rules.iter().all(|r| r.ends_with(&all)) {
         return Err("does not list its files as rustc does");
     }
-    info.files = files.iter().map(|f| f.replace("\\ ", " ")).collect();
+    let plain = |f: &str| f.replace("\\ ", " ");
+    info.files = files.iter().map(|f| plain(f)).collect();
+    let output = |r: &&str| plain(&r[..r.len() - all.len()]);
+    info.outputs = rules.iter().map(output).collect();
     Ok(Some(info))
 }
 
@@ -101,6 +106,8 @@ pub struct Checked {
     pub crates: usize,
     pub game: usize,
     pub files: usize,
+    /// The compiled modules of the game a list goes with: what is accepted is these files, and no other.
+    pub modules: Vec<PathBuf>,
 }
 
 /// The `.d` files under `dir`.
@@ -145,12 +152,28 @@ pub fn check(o: &Options) -> Checked {
     let dir = real(file.parent().unwrap_or(Path::new(".")));
     let out = o.out.clone().unwrap_or_else(|| dir.join(".build"));
     let game = real(&crate_dir(&out, o.dev));
-    let targets: Vec<PathBuf> = match o.targets.as_slice() {
-        [] => vec![game.join("target")],
-        t => t.iter().map(|t| real(t)).collect(),
-    };
+    let targets: Vec<PathBuf> = o.targets.iter().map(|t| real(t)).collect();
     let error = |code: &str, at: &Path, message: String, fix: &str| json!({ "level": "error", "code": code, "file": at.to_string_lossy(), "message": message, "fix": fix });
-    const AGAIN: &str = "compile the game again in an empty folder, with the cargo and the rustc of rust-toolchain.toml, and give it by --target-dir";
+    const AGAIN: &str = "compile the game again in a new folder out of the project, with the rustc of rust-toolchain.toml, and give it by --target-dir";
+    if let Some(t) = targets.iter().find(|t| t.starts_with(&dir)) {
+        r.issues.push(error(
+            "compiled_unproven",
+            t,
+            format!(
+                "{} is in the folder of the project: what is there may have come with it",
+                t.display()
+            ),
+            AGAIN,
+        ));
+        return r;
+    }
+    // cargo takes what it finds in a `target/`: one that came with the project is not what was compiled here.
+    let brought = game.join("target");
+    if game.starts_with(&dir) && brought.symlink_metadata().is_ok() {
+        r.issues.push(error("crate_file_foreign", &brought, format!("{} is in the folder of the project, where cargo is not asked to write: it may have come with it", brought.display()),
+            "remove it, and compile again with --target-dir, out of the project"));
+        return r;
+    }
     if let Some(p) = doubtful(&dir, &targets) {
         r.issues.push(error(
             "compiled_unproven",
@@ -211,6 +234,22 @@ pub fn check(o: &Options) -> Checked {
         let name = d.file_name().unwrap_or_default().to_string_lossy();
         let the_game = name.starts_with(LIBRARY);
         r.game += usize::from(the_game);
+        if the_game {
+            // The module the list names: there, beside it, and written after it (a compilation that fails leaves the
+            // list without the module, or with a former one).
+            let date = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
+            let module = info.outputs.iter().map(|f| game.join(f)).find(|p| {
+                p.extension()
+                    .is_some_and(|x| ["wasm", "so", "dylib", "dll"].iter().any(|e| x == *e))
+                    && p.is_file()
+                    && p.parent().map(real) == d.parent().map(real)
+                    && date(p) >= date(d)
+            });
+            match module {
+                Some(m) => r.modules.push(m),
+                None => r.issues.push(error("compiled_unproven", d, format!("the module that {} goes with is not beside it, or is older: the compilation did not end", d.display()), AGAIN)),
+            }
+        }
         // rustc runs in the folder of the generated crate for it, and gives the others by their whole path.
         let files: Vec<(&String, Option<PathBuf>)> = info
             .files
@@ -327,10 +366,15 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
         err(USAGE);
         return 2;
     }
+    if o.targets.is_empty() {
+        err("gripforge-build check-compiled: --target-dir is needed: the folder cargo wrote in, out of the project");
+        err(USAGE);
+        return 2;
+    }
     let r = check(&o);
     if as_json {
         out(&pretty(
-            &json!({ "schema": "gripforge.compiled-check/1", "ok": r.ok, "issues": r.issues, "crates": r.crates, "game": r.game, "files": r.files }),
+            &json!({ "schema": "gripforge.compiled-check/1", "ok": r.ok, "issues": r.issues, "crates": r.crates, "game": r.game, "files": r.files, "modules": r.modules }),
         ));
     } else {
         for i in &r.issues {

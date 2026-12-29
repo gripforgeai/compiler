@@ -60,7 +60,8 @@
   lists rustc writes beside each crate (`.d`) and refuses the compiled game when a file out of the project, the kits and
   the dependencies is in one, or a variable of the machine (`env!`). This is the barrier for the Rust of a project. It does
   not see what a build script or a procedural macro reads by itself: a kit the project brings is code, said by a warning,
-  an error with `--kits-path`. It is run by who runs cargo: a build alone does not prove what will be compiled.
+  an error with `--kits-path`. It is run by who runs cargo: a build alone does not prove what will be compiled. `--target-dir` is
+  asked, out of the project; it is accepted only with the compiled module its list names.
   - Before the compilation, the build still says what it can read in `sources` (`include!`, `include_str!`, `env!`, the
     assembler: `source_outside`, `source_environment`): a help to who writes the game, that a macro can get around. It
     splits the Rust with the lexer of rustc itself (`ra-ap-rustc_lexer`, the version of rustc 1.99.0). `env` and `include`

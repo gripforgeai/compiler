@@ -36,13 +36,13 @@ fn game(name: &str, code: &str) -> PathBuf {
 /// Compiles the crate `name` of `src` as cargo does; what rustc says when it refuses.
 fn compile(game: &Path, name: &str, src: &str) {
     let krate = game.join(".build/game");
-    let deps = krate.join("target/debug/deps");
+    let deps = target(game).join("debug/deps");
     std::fs::create_dir_all(&deps).unwrap();
     let o = Command::new(std::env::var("RUSTC").unwrap_or("rustc".into()))
         .args([
             "--edition=2021",
-            "--crate-type=rlib",
-            "--emit=dep-info,metadata",
+            "--crate-type=cdylib,rlib",
+            "--emit=dep-info,link",
         ])
         .args(["--crate-name", name, src, "--out-dir"])
         .arg(&deps)
@@ -54,9 +54,15 @@ fn compile(game: &Path, name: &str, src: &str) {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
+/// Where cargo writes: beside the project, never in it.
+fn target(game: &Path) -> PathBuf {
+    game.parent().unwrap().join("target")
+}
+
 fn checked(game: &Path) -> Checked {
     check(&Options {
         project: Some(game.into()),
+        targets: vec![target(game)],
         ..Default::default()
     })
 }
@@ -134,6 +140,90 @@ fn what_rustc_read_out_of_the_project_refuses_the_game() {
     }
 }
 
+/// A project may bring a list that says all is well, with nothing compiled: only what cargo wrote out of it counts, and
+/// a list goes with the module it names.
+#[test]
+fn a_list_without_its_module_proves_nothing() {
+    let game = game("planted", "");
+    let list = |at: &Path, module: &str| {
+        let src = game.join(".build/game/src/lib.rs");
+        let (d, src) = (at.join("gfkit_game_main.d"), src.display());
+        write(
+            &d,
+            &format!("{}: {src}\n\n{module}: {src}\n\n{src}:\n", d.display()),
+        );
+    };
+    let brought = game.join(".build/game/target");
+    let deps = brought.join("debug/deps");
+    list(&deps, &deps.join("libgfkit_game_main.so").to_string_lossy());
+    write(&deps.join("libgfkit_game_main.so"), "");
+    let by = |targets: Vec<PathBuf>| {
+        check(&Options {
+            project: Some(game.clone()),
+            targets,
+            ..Default::default()
+        })
+    };
+    assert!(!by(vec![]).ok, "no folder given");
+    assert!(!by(vec![brought.clone()]).ok, "a folder of the project");
+    std::os::unix::fs::symlink(&brought, game.parent().unwrap().join("link")).unwrap();
+    assert!(
+        !by(vec![game.parent().unwrap().join("link")]).ok,
+        "by a link too"
+    );
+    // Compiled elsewhere, as it should: the one brought is refused all the same, cargo could have taken it.
+    compile(&game, "gfkit_game_main", "src/lib.rs");
+    assert_eq!(codes(&checked(&game)), ["crate_file_foreign"]);
+    std::fs::remove_dir_all(&brought).unwrap();
+    assert!(checked(&game).ok);
+
+    // The list names no module, one that is not there, one elsewhere, one from before it (a compilation that failed).
+    let deps = target(&game).join("debug/deps");
+    let module = deps.join("libgfkit_game_main.so");
+    let elsewhere = game.join("x.so");
+    write(&elsewhere, "");
+    let gone = deps.join("gone.so");
+    for named in ["/t/libgfkit_game_main.rlib".into(), gone.clone(), elsewhere] {
+        list(&deps, &named.to_string_lossy());
+        write(&module, "");
+        assert_eq!(codes(&checked(&game)), ["compiled_unproven"], "{named:?}");
+    }
+    list(&deps, &module.to_string_lossy());
+    write(&module, "");
+    assert!(checked(&game).ok);
+    std::fs::File::options()
+        .append(true)
+        .open(&module)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(codes(&checked(&game)), ["compiled_unproven"]);
+}
+
+/// The lexer that splits the Rust of a game is the one of the rustc that compiles it: raised together.
+#[test]
+fn the_lexer_is_the_one_of_the_rustc_that_is_pinned() {
+    // For another rustc: the version of ra-ap-rustc_lexer whose src/lib.rs is compiler/rustc_lexer/src/lib.rs at the
+    // tag of that rustc (compare the two files), then both versions here and in Cargo.toml.
+    const PAIR: (&str, &str) = ("1.99.0", "0.174.0");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
+    for f in ["rust-toolchain.toml", "sdk/rust-toolchain.toml"] {
+        let channel = format!("channel = \"{}\"", PAIR.0);
+        assert!(
+            read(f).lines().any(|l| l == channel),
+            "{f} is no longer rustc {}: raise ra-ap-rustc_lexer with it",
+            PAIR.0
+        );
+    }
+    let locked = format!("name = \"ra-ap-rustc_lexer\"\nversion = \"{}\"\n", PAIR.1);
+    assert!(
+        read("Cargo.lock").replace('\r', "").contains(&locked),
+        "ra-ap-rustc_lexer is no longer the one of rustc {}",
+        PAIR.0
+    );
+}
+
 #[test]
 fn a_game_that_reads_its_own_files_is_accepted() {
     let game = game(
@@ -154,12 +244,27 @@ fn a_game_that_reads_its_own_files_is_accepted() {
             "check-compiled".to_string(),
             game.to_string_lossy().into_owned(),
         ];
+        if !more.contains(&"--target-dir") {
+            a.extend([
+                "--target-dir".into(),
+                target(&game).to_string_lossy().into_owned(),
+            ]);
+        }
         a.extend(more.iter().map(|s| s.to_string()));
         cli(&a, &mut |_| {}, &mut |_| {})
     };
     assert_eq!(run(&["--json"]), 0);
     assert_eq!(run(&["--target-dir", "/no/such/folder"]), 1);
     assert_eq!(run(&["--nope"]), 2);
+    let alone = [
+        "check-compiled".to_string(),
+        game.to_string_lossy().into_owned(),
+    ];
+    assert_eq!(
+        cli(&alone, &mut |_| {}, &mut |_| {}),
+        2,
+        "--target-dir is asked"
+    );
 
     // The code changed since: what is there was compiled from something else (a compilation that failed leaves it).
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
