@@ -279,6 +279,14 @@ pub(crate) fn assemble(game: &Game, sdk: &Sdk, o: &ExportOptions) -> Result<File
     if archetypes.is_some_and(|a| a.iter().any(named)) {
         let f = sdk.modules.join(format!("assets/{CAPSULE}.glb"));
         files.insert(format!("kits/assets/{CAPSULE}.glb"), sdk.read(&f)?);
+        let beside = super::assets::passport_of(&format!("{CAPSULE}.glb"));
+        let own = sdk.modules.join("assets").join(&beside);
+        let passport = if own.is_file() {
+            sdk.read(&own)?
+        } else {
+            super::assets::NO_PASSPORT.into()
+        };
+        files.insert(format!("kits/assets/{beside}"), passport);
         models.insert(
             CAPSULE.into(),
             json!(format!("../kits/assets/{CAPSULE}.glb")),

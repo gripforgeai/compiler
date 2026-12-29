@@ -224,6 +224,12 @@ fn an_export_holds_the_game_and_only_what_it_uses() {
     ] {
         assert!(!all.iter().any(|p| p.contains(f)), "{f} is in {all:?}");
     }
+    // The player asks for the passport of every model: the project's, or one that says there is none.
+    let passport = "game/assets/models/tree.gfmesh.json";
+    assert_eq!(json_in(&files, passport), Json::Null);
+    put(&dir, "models/tree.gfmesh.json", r#"{"kits":{}}"#);
+    let with = zip::read(&archive(&run(&root, &dir, "c")), &Limits::default()).unwrap();
+    assert_eq!(json_in(&with, passport), json!({ "kits": {} }));
     let g = json_in(&files, "game/game.json");
     let text = g.to_string();
     assert!(

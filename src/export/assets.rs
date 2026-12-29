@@ -16,6 +16,16 @@ const OTHERS: &[&str] = &[
 /// What the folder of an interface may hold.
 const UI: &[&str] = &["mjs", "js", "css", "json", "wasm"];
 
+/// What the player reads for a model that has no passport: it always asks for the file, and a file that is not there is
+/// an error in the console of the browser.
+pub(crate) const NO_PASSPORT: &[u8] = b"null\n";
+
+/// The passport of a model, the file beside it: `crate.glb` → `crate.gfmesh.json`.
+pub(crate) fn passport_of(model: &str) -> String {
+    let stem = model.rsplit_once('.').map_or(model, |(s, _)| s);
+    format!("{stem}.gfmesh.json")
+}
+
 /// The files of the project an export carries.
 #[derive(Debug, Default)]
 pub(crate) struct Assets {
@@ -315,6 +325,19 @@ pub(crate) fn collect(
                 a.files.insert(clean.clone(), b);
                 if MODELS.contains(&kind.as_str()) {
                     a.models.push(s.to_string());
+                    // Its passport (its collisions, its author) goes with it, when it has one.
+                    let beside = passport_of(&clean);
+                    let has = std::fs::symlink_metadata(dir.join(&beside)).is_ok();
+                    match if has {
+                        take(dir, &beside)
+                    } else {
+                        Ok(NO_PASSPORT.into())
+                    } {
+                        Ok(b) => {
+                            a.files.insert(beside, b);
+                        }
+                        Err(i) => wrong.push(i),
+                    }
                 } else if IMAGES.contains(&kind.as_str()) {
                     a.images.push(s.to_string());
                 }
