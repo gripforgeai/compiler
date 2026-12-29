@@ -1,8 +1,8 @@
 //! The archive for the web: the page, the player and the kits of the game, taken as they are in the SDK.
 
 use super::{
-    game::Game, manifest, needs, notices, sdk::Sdk, twin::RENDERERS, ExportOptions, Files,
-    MANIFEST, SCHEMA, WEB_ENTRY,
+    game::Game, manifest, notices, sdk::Sdk, twin::RENDERERS, ExportOptions, Files, MANIFEST,
+    SCHEMA, WEB_ENTRY,
 };
 use crate::json::pretty;
 use serde_json::{json, Map, Value as Json};
@@ -352,30 +352,6 @@ pub(crate) fn assemble(game: &Game, sdk: &Sdk, o: &ExportOptions) -> Result<File
             format!("{f} is a tool of development: it never goes in an export"),
             "take the kit that requires it out of the project",
         )]);
-    }
-    // Refused here, an archive that would stop in the browser: its author can do nothing about it, the SDK is at fault.
-    let scripts = files
-        .iter()
-        .filter(|(p, _)| needs::is_script(p))
-        .map(|(p, b)| (p.clone(), needs::addresses(b)))
-        .collect();
-    let docs = needs::DOCS
-        .iter()
-        .filter_map(|p| Some((p.to_string(), serde_json::from_slice(files.get(*p)?).ok()?)))
-        .collect();
-    let missing = needs::missing(&|p| files.contains_key(p), &scripts, &docs);
-    if !missing.is_empty() {
-        return Err(missing
-            .iter()
-            .map(|(by, file)| {
-                super::issue(
-                    "sdk_incomplete",
-                    Some(Path::new(file)),
-                    format!("{by} loads {file}, which this SDK does not give: nothing in the project can bring it"),
-                    "take another version of the SDK",
-                )
-            })
-            .collect());
     }
     let listed: Vec<Json> = game
         .kits

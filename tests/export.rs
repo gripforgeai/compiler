@@ -368,20 +368,8 @@ fn a_server_archive_changed_after_the_export_is_refused() {
     let dir = game(&root, &project());
     let good = unzip(&archive(&run_for(&root, &dir, "a", &[SERVER])));
     let codes_of = |change: &dyn Fn(&mut Files)| -> Vec<String> {
-        let mut files = good.clone();
-        change(&mut files);
-        // Its manifest says the new files: only their place is judged.
-        let mut m = json_in(&files, "export.json");
-        files.remove("export.json");
-        let bytes: usize = files.values().map(Vec::len).sum();
-        m["size"] = json!({ "files": files.len(), "bytes": bytes });
-        m["files"] = files
-            .iter()
-            .map(|(p, b)| json!({ "path": p, "size": b.len(), "sha256": sha256(b) }))
-            .collect();
-        files.insert("export.json".into(), m.to_string().into_bytes());
-        let c = checked(&zip::write(&files).unwrap());
-        c.issues
+        rewritten(&good, change)
+            .issues
             .iter()
             .map(|i| i["code"].as_str().unwrap().to_string())
             .collect()
@@ -396,7 +384,13 @@ fn a_server_archive_changed_after_the_export_is_refused() {
     let without = |f: &mut Files| {
         f.remove("game/models/tree.glb");
     };
-    assert_eq!(codes_of(&without), ["file_missing"]);
+    assert_eq!(codes_of(&without), ["needed_file_missing"]);
+    let noted = |f: &mut Files| {
+        let mut g = json_in(f, "game/game.json");
+        g["project"]["data"]["studio"] = json!({ "idea": "PRIVATE" });
+        f.insert("game/game.json".into(), g.to_string().into_bytes());
+    };
+    assert_eq!(codes_of(&noted), ["private_in_export"]);
 }
 
 /// A project an editor worked on: the idea of its author, the plan, the chat, the drafts and the notes of a rule.
@@ -421,15 +415,17 @@ fn the_work_of_the_author_is_never_published() {
         r#"{ "request": "PRIVATE request" }"#,
     );
     let source = std::fs::read(dir.join("project.gripforge")).unwrap();
-    let r = run(&root, &dir, "o");
+    let r = run_for(&root, &dir, "o", &["web", SERVER]);
     let good = archive(&r);
     let files = unzip(&good);
-    for (path, b) in &files {
+    let server = std::fs::read(r.archives[1]["file"].as_str().unwrap()).unwrap();
+    assert!(checked(&server).ok);
+    for (path, b) in files.iter().chain(&unzip(&server)) {
         assert!(!String::from_utf8_lossy(b).contains("PRIVATE"), "{path}");
-    }
-    // What only the notes name stays with them.
-    for f in ["unused", "game-plan"] {
-        assert!(!files.keys().any(|p| p.contains(f)), "{f}");
+        // What only the notes name stays with them.
+        for f in ["unused", "game-plan"] {
+            assert!(!path.contains(f), "{path}");
+        }
     }
     let data = &json_in(&files, "game/game.json")["project"]["data"];
     assert_eq!(data["scripts"][0]["id"], "rune_a", "the rule itself plays");
@@ -500,6 +496,27 @@ fn an_archive_that_holds_the_work_of_its_author_is_refused() {
         f.insert("game/assets/game-plan.json".into(), b"{}".to_vec());
     });
     assert_eq!(c.issues[0]["code"], "type_refused", "{:#?}", c.issues);
+}
+
+/// Who carries the files of the project themselves needs every place, the ones of an included project too.
+#[test]
+fn the_notes_of_an_included_file_are_said() {
+    let root = tmp("private-include");
+    sdk(&root);
+    let mut p = project();
+    p.as_object_mut().unwrap().shift_remove("meta");
+    p["data"]["scenes"][0]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("meta");
+    p["includes"] = json!([{ "file": "part.gripforge" }]);
+    let dir = game(&root, &p);
+    let part = json!({ "id": "part", "meta": { "prompt": "PRIVATE" }, "data": { "studio": { "idea": "PRIVATE" } } });
+    put_json(&dir, "part.gripforge", &part);
+    let r = run(&root, &dir, "o");
+    let files = unzip(&archive(&r));
+    assert!(!String::from_utf8_lossy(&files["game/game.json"]).contains("PRIVATE"));
+    assert_eq!(r.left_out, ["data.studio", "meta"]);
 }
 
 /// The lines of a small page: a script asks its files by an address the browser reads from the script.

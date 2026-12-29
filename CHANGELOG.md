@@ -14,7 +14,8 @@
 - **An archive without a file its page loads is refused.** What the scripts of the page name (`./chunk.mjs`, given to `import` or to
   a function), the modules of the kits, of the player and the models must be there: `--check` answers `needed_file_missing`,
   and the export writes nothing (`sdk_incomplete`), since only another SDK can bring the file. An archive made with an SDK whose page
-  names a file that is not beside it, accepted before, is refused: export it again.
+  names a file that is not beside it, accepted before, is refused: export it again. The archive for a server has the same control on what a
+  server loads, the models of `game/present.json`, and is asked for no file of a page.
 
 ## [0.2.0]
 
