@@ -381,6 +381,27 @@ fn an_archive_that_holds_the_work_of_its_author_is_refused() {
     assert_eq!(c.issues[0]["code"], "type_refused", "{:#?}", c.issues);
 }
 
+/// Who carries the files of the project themselves needs every place, the ones of an included project too.
+#[test]
+fn the_notes_of_an_included_file_are_said() {
+    let root = tmp("private-include");
+    sdk(&root);
+    let mut p = project();
+    p.as_object_mut().unwrap().shift_remove("meta");
+    p["data"]["scenes"][0]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("meta");
+    p["includes"] = json!([{ "file": "part.gripforge" }]);
+    let dir = game(&root, &p);
+    let part = json!({ "id": "part", "meta": { "prompt": "PRIVATE" }, "data": { "studio": { "idea": "PRIVATE" } } });
+    put_json(&dir, "part.gripforge", &part);
+    let r = run(&root, &dir, "o");
+    let files = unzip(&archive(&r));
+    assert!(!String::from_utf8_lossy(&files["game/game.json"]).contains("PRIVATE"));
+    assert_eq!(r.left_out, ["data.studio", "meta"]);
+}
+
 /// The lines of a small page: a script asks its files by an address the browser reads from the script.
 const LOADS: &str =
     r#"const a=await load("./chunk-c.mjs");import('./chunk-a.mjs');fetch(`../kits/x.json`);"#;

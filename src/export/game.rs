@@ -321,6 +321,18 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
     let mut left_out: Vec<String> =
         serde_json::from_value(answer["leftOut"].clone()).unwrap_or_default();
     left_out.extend(private::take_out(&mut game["project"]));
+    // The notes of a file as it is written: the ones of an included project are already gone from the merged one, and who
+    // carries the files themselves (a native player) must leave them too.
+    left_out.extend(private::find(&project));
+    for doc in files.values() {
+        left_out.extend(
+            if doc.get("nodes").is_some() && doc.get("installed").is_none() {
+                private::find(&json!({ "data": { SCENE_FILES: { "a": doc } } }))
+            } else {
+                private::find(doc)
+            },
+        );
+    }
     left_out.sort();
     left_out.dedup();
     let kits: Vec<String> = game
