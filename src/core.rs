@@ -32,6 +32,7 @@ use gripforge_scene_format::requires::REQUIRES_UNUSED;
 use gripforge_scene_format::{kits as kit_needs, place, project, Registry};
 use serde_json::{json, Map, Value as Json};
 
+use crate::columns;
 use crate::strict;
 
 /// The id of the game's own module in a built game: its `init_scene.rs`, `module.rs` and the game's code (`sources`).
@@ -273,6 +274,7 @@ pub fn check(req: &Json) -> (Vec<Json>, Vec<Json>) {
         o["field"] = json!("installed");
         out.push(o);
     }
+    out.extend(columns::check(&project, &loaded, &kits));
     // What each installed kit needs, for each target of the build: the same function as the readers that start the
     // game (the gateways, the page's wasm, dev.builder), so the build refuses what they would refuse, earlier.
     for target in targets_of(req) {

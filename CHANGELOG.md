@@ -12,6 +12,8 @@
   publish an archive, and its answer says so. Only the exact form an export writes is read (no extra field, comment, nor byte
   outside the directory: what makes two programs see two contents in one zip), the files one at a time. `--sdk <dir>` compares the
   page, the player and the kits with an SDK and names the files that differ.
+- **`column_undeclared`**: a kit that reads or writes a column no installed kit declares is an error of `--check` and of the build,
+  with the kit to add (the game refused to start, with no word from the check). An optional use (`r?`, `rw?`) needs nobody.
 - **`check-compiled --module <dir>`** writes the receipt of an accepted game beside its module (`compiled-check.json`), and `export` takes
   no module without it (`game_main_unchecked`). Each `--target-dir` has to prove the game. A relative `--sdk` is written whole in the crate.
 - The builds for a shared memory are out of an export, `--shared-memory` takes them. The posing options of `dev.builder` go to the
