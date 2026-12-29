@@ -27,6 +27,8 @@ sha2 = "0.10"
 base64 = "0.22"
 # The archives of an export (src/export/zip.rs): deflate in Rust, and the checksum of a zip.
 flate2 = "1"
+# Two names that are one file on macOS (src/export/zip.rs): already in the lock, by the addresses of ureq.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 
 [workspace]
 members = [".", "crates/scene-format", "crates/sources-digest"]

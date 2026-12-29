@@ -1,15 +1,27 @@
-//! `gripforge-build export --check <file.zip>`: is this archive an export, and only that? Made for an archive someone
-//! sends as much as for one of ours: nothing is written on the disk, nothing in it is run, and every reason to refuse it
-//! is said. It proves that the archive is whole and holds what its manifest lists; it does not prove who made it.
+//! `gripforge-build export --check <file.zip>`: is this archive whole? A check of INTEGRITY: a file cut, damaged, missing or
+//! added is said. It does not say who made the archive, and an accepted one is no reason to publish it: whoever publishes
+//! a game exports it from its project, with an SDK of theirs. With an SDK (`--sdk`), the page, the player and the kits are
+//! also compared with that SDK's ([`super::twin`]). Nothing is written on the disk, nothing in the archive is run, and its files
+//! are read one at a time.
 
+use super::web::{PLACES, PLAY_SCHEMA};
 use super::zip::{self, Limits};
-use super::{sha256, Files, LATER, LFS, MANIFEST, SCHEMA, TARGETS, WEB_ENTRY};
+use super::{sha256, twin, LATER, LFS, MANIFEST, SCHEMA, TARGETS, WEB_ENTRY};
 use crate::core::{DEBUG_KIT, DEV_KITS};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::BufRead;
+use std::path::Path;
 
-/// The largest manifest read.
-const MANIFEST_BYTES: usize = 16 << 20;
+/// The documents the check reads, kept while the other files go by, and the largest one read.
+const READ: &[&str] = &[
+    MANIFEST,
+    "game/game.json",
+    "kits/kit-modules.json",
+    "web/play.json",
+    twin::RENDERERS,
+];
+const READ_BYTES: usize = 64 << 20;
 /// The kinds of files each part of an archive may hold.
 const DATA: &[&str] = &[
     "json", "glb", "gltf", "bin", "png", "jpg", "jpeg", "webp", "ktx2", "hdr", "exr", "svg", "ogg",
@@ -53,6 +65,17 @@ pub struct Checked {
     pub manifest: Option<Json>,
     pub files: usize,
     pub unpacked: u64,
+    /// With an SDK: `{ version, differs }`, the files that are not the ones of that SDK.
+    pub sdk: Option<Json>,
+}
+
+/// What is kept of the files of an archive.
+#[derive(Default)]
+pub(crate) struct Seen {
+    /// Path → size, SHA-256.
+    pub files: BTreeMap<String, (u64, String)>,
+    /// The content of the ones [`READ`] names.
+    pub docs: BTreeMap<String, Vec<u8>>,
 }
 
 struct Issues(Vec<Json>);
@@ -109,7 +132,7 @@ fn kind(path: &str, b: &[u8]) -> Option<String> {
 }
 
 /// The manifest against the files: each listed once, with its size and its hash, and none beside.
-fn listed(m: &Json, files: &Files, out: &mut Issues) {
+fn listed(m: &Json, files: &BTreeMap<String, (u64, String)>, out: &mut Issues) {
     let mut seen: BTreeMap<&str, ()> = BTreeMap::new();
     let mut total = 0u64;
     for f in m["files"].as_array().into_iter().flatten() {
@@ -120,19 +143,19 @@ fn listed(m: &Json, files: &Files, out: &mut Issues) {
         if seen.insert(path, ()).is_some() {
             out.add("manifest_invalid", path, "listed twice");
         }
-        let Some(b) = files.get(path).filter(|_| path != MANIFEST) else {
+        let Some((size, hash)) = files.get(path).filter(|_| path != MANIFEST) else {
             out.add("file_missing", path, "in the manifest, not in the archive");
             continue;
         };
-        total += b.len() as u64;
-        if f["size"].as_u64() != Some(b.len() as u64) {
+        total += size;
+        if f["size"].as_u64() != Some(*size) {
             out.add(
                 "size_differs",
                 path,
-                format!("the manifest says {}, it is {}", f["size"], b.len()),
+                format!("the manifest says {}, it is {size}", f["size"]),
             );
         }
-        if f["sha256"].as_str() != Some(sha256(b).as_str()) {
+        if f["sha256"].as_str() != Some(hash) {
             out.add(
                 "hash_differs",
                 path,
@@ -161,8 +184,12 @@ fn listed(m: &Json, files: &Files, out: &mut Issues) {
     }
 }
 
-fn json_file(path: &str, files: &Files, out: &mut Issues) -> Option<Json> {
-    match files.get(path).map(|b| serde_json::from_slice::<Json>(b)) {
+fn json_file(path: &str, seen: &Seen, out: &mut Issues) -> Option<Json> {
+    match seen
+        .docs
+        .get(path)
+        .map(|b| serde_json::from_slice::<Json>(b))
+    {
         Some(Ok(j)) => Some(j),
         Some(Err(e)) => {
             out.add("file_invalid", path, format!("not JSON: {e}"));
@@ -175,8 +202,17 @@ fn json_file(path: &str, files: &Files, out: &mut Issues) -> Option<Json> {
     }
 }
 
+/// Is `v` an address under `folder`: relative, going up nowhere?
+fn within(v: &Json, folder: &str) -> bool {
+    v.as_str()
+        .and_then(|s| s.strip_prefix(folder))
+        .is_some_and(|s| {
+            !s.contains([':', '\\']) && !s.starts_with('/') && !s.split('/').any(|p| p == "..")
+        })
+}
+
 /// The game and its kits: what the manifest says is what the game plays, and no tool of development is there.
-fn game(m: &Json, files: &Files, out: &mut Issues) {
+fn game(m: &Json, seen: &Seen, out: &mut Issues) {
     let ids = |v: Option<&Json>| -> BTreeSet<String> {
         v.and_then(Json::as_array)
             .into_iter()
@@ -185,19 +221,35 @@ fn game(m: &Json, files: &Files, out: &mut Issues) {
             .collect()
     };
     let (Some(game), Some(modules)) = (
-        json_file("game/game.json", files, out),
-        json_file("kits/kit-modules.json", files, out),
+        json_file("game/game.json", seen, out),
+        json_file("kits/kit-modules.json", seen, out),
     ) else {
         return;
     };
-    if json_file("web/play.json", files, out)
-        .is_some_and(|p| p["schema"] != "gripforge.export-play/1")
-    {
-        out.add(
-            "file_invalid",
-            "web/play.json",
-            "not the settings of the page of an export",
-        );
+    if let Some(p) = json_file("web/play.json", seen, out) {
+        let slots = |k: &str| {
+            p[k].as_object()
+                .is_some_and(|o| o.values().all(|v| within(v, PLACES[1].1)))
+        };
+        if p["schema"] != PLAY_SCHEMA || !slots("models") || !slots("textures") {
+            out.add(
+                "file_invalid",
+                "web/play.json",
+                "not the settings of the page of an export",
+            );
+        }
+        for (key, at) in PLACES.iter().filter(|(k, at)| p[k] != **at) {
+            let message = format!("`{key}` is {}, an export writes `{at}`", p[key]);
+            out.add("file_invalid", "web/play.json", message);
+        }
+    }
+    for (id, k) in modules["kits"].as_object().into_iter().flatten() {
+        for key in ["page", "wasm", "api"].iter().filter(|x| !k[**x].is_null()) {
+            if !within(&k[key], "") {
+                let message = format!("`{key}` of {id} is not a file of the export: {}", k[key]);
+                out.add("file_invalid", "kits/kit-modules.json", message);
+            }
+        }
     }
     if game["project_id"] != m["game"]["id"] && game["project"]["id"] != m["game"]["id"] {
         out.add(
@@ -249,34 +301,39 @@ fn game(m: &Json, files: &Files, out: &mut Issues) {
     }
 }
 
-/// Checks the archive `b`.
-pub fn check(b: &[u8], limits: &Limits) -> Checked {
+/// Checks the archive `b`, against the SDK of the folder `sdk` when one is given.
+pub fn check(b: impl BufRead, limits: &Limits, sdk: Option<&Path>) -> Checked {
     let mut out = Issues(Vec::new());
-    let files = match zip::read(b, limits) {
-        Ok(f) => f,
-        Err(all) => {
-            for r in all {
-                out.add(r.code, &r.path, r.message);
-            }
-            return Checked {
-                ok: false,
-                issues: out.0,
-                manifest: None,
-                files: 0,
-                unpacked: 0,
-            };
-        }
-    };
-    let unpacked = files.values().map(|b| b.len() as u64).sum();
-    let count = files.len();
-    for (path, b) in &files {
-        if let Some(why) = kind(path, b) {
+    let (mut seen, mut unpacked) = (Seen::default(), 0);
+    let read = zip::read(b, limits, |path, b| {
+        if let Some(why) = kind(path, &b) {
             out.add("type_refused", path, why);
         }
+        unpacked += b.len() as u64;
+        let said = (b.len() as u64, sha256(&b));
+        seen.files.insert(path.to_string(), said);
+        if READ.contains(&path) && b.len() <= READ_BYTES {
+            seen.docs.insert(path.to_string(), b);
+        }
+    });
+    let count = seen.files.len();
+    if let Err(all) = read {
+        out.0.clear();
+        for r in all {
+            out.add(r.code, &r.path, r.message);
+        }
+        return Checked {
+            ok: false,
+            issues: out.0,
+            manifest: None,
+            files: 0,
+            unpacked: 0,
+            sdk: None,
+        };
     }
-    let head = files
+    let head = seen
+        .docs
         .get(MANIFEST)
-        .filter(|b| b.len() <= MANIFEST_BYTES)
         .and_then(|b| serde_json::from_slice::<Json>(b).ok())
         .filter(Json::is_object);
     let Some(m) = head else {
@@ -291,6 +348,7 @@ pub fn check(b: &[u8], limits: &Limits) -> Checked {
             manifest: None,
             files: count,
             unpacked,
+            sdk: None,
         };
     };
     if m["schema"] != SCHEMA {
@@ -321,11 +379,18 @@ pub fn check(b: &[u8], limits: &Limits) -> Checked {
         ),
         _ => out.add("manifest_invalid", MANIFEST, "its target is not known"),
     }
-    if m["entry"] != WEB_ENTRY || !files.contains_key(WEB_ENTRY) {
+    if m["entry"] != WEB_ENTRY || !seen.files.contains_key(WEB_ENTRY) {
         out.add("entry_missing", WEB_ENTRY, "the page the export opens on");
     }
-    listed(&m, &files, &mut out);
-    game(&m, &files, &mut out);
+    listed(&m, &seen.files, &mut out);
+    game(&m, &seen, &mut out);
+    let sdk = sdk.map(|root| {
+        let (said, wrong) = twin::compare(root, &m, &seen);
+        for (code, path, message) in wrong {
+            out.add(code, &path, message);
+        }
+        said
+    });
     let mut said = m;
     if let Some(o) = said.as_object_mut() {
         o.shift_remove("files");
@@ -336,5 +401,6 @@ pub fn check(b: &[u8], limits: &Limits) -> Checked {
         manifest: Some(said),
         files: count,
         unpacked,
+        sdk,
     }
 }

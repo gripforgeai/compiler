@@ -4,10 +4,17 @@
 use super::{check, export, zip::Limits, ExportOptions};
 use crate::json::pretty;
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::io::Seek;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: gripforge-build export [<project.gripforge | folder>] [--target web] [--out <dir>] [--sdk <dir>] [--version <x.y.z>] [--commit <sha>] [--game-module <dir>] [--folder] [--lenient] [--json]
-       gripforge-build export --check <file.zip> [--json]";
+/// Said with every answer of the check.
+const NOTE: &str = "A check of integrity: it does not say who made the archive, and is not enough to publish it (to publish, export the project yourself)";
+
+pub const USAGE: &str = "usage: gripforge-build export [<project.gripforge | folder>] [--target web] [--out <dir>] [--sdk <dir>] [--version <x.y.z>] [--commit <sha>] [--game-module <dir>] [--shared-memory] [--folder] [--lenient] [--json]
+       gripforge-build export --check <file.zip> [--sdk <dir>] [--json]
+         --check: is the archive whole (nothing cut, damaged, missing or added), and with --sdk, are its page, its player and its kits
+         the ones of that SDK? It does not say who made it, and is not enough to publish it: to publish, export the project yourself.";
 
 /// What the command line asks: an export, or the check of an archive.
 #[derive(Debug, Default)]
@@ -37,6 +44,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
                 o.commit = Some(c.to_lowercase());
             }
             "--game-module" => o.game_module = Some(value()?.into()),
+            "--shared-memory" => o.shared_memory = true,
             "--folder" => o.folder = true,
             "--lenient" => o.lenient = true,
             "--check" => a.check = Some(value()?.into()),
@@ -67,25 +75,32 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
         return 0;
     }
     if let Some(file) = &a.check {
-        // Its size first: a file larger than any export is not even read.
-        let read = std::fs::metadata(file).and_then(|m| {
-            if m.len() > Limits::default().total_bytes {
+        // Read twice, never held: its hash, then its files one at a time.
+        let limits = Limits::default();
+        let read = || -> std::io::Result<_> {
+            let mut f = std::fs::File::open(file)?;
+            if f.metadata()?.len() > limits.total_bytes {
                 return Err(std::io::Error::other("larger than any export"));
             }
-            std::fs::read(file)
-        });
-        let bytes = match read {
-            Ok(b) => b,
+            let mut hash = Sha256::new();
+            let bytes = std::io::copy(&mut f, &mut hash)?;
+            f.rewind()?;
+            let sha256 = super::hex(&hash.finalize());
+            let sdk = a.options.sdk.as_deref();
+            let c = check::check(std::io::BufReader::new(f), &limits, sdk);
+            Ok((bytes, sha256, c))
+        };
+        let (bytes, sha256, c) = match read() {
+            Ok(x) => x,
             Err(e) => {
                 err(&format!("gripforge-build export: {}: {e}", file.display()));
                 return 1;
             }
         };
-        let c = check::check(&bytes, &Limits::default());
         if a.json {
             out(&pretty(
-                &json!({ "ok": c.ok, "issues": c.issues, "manifest": c.manifest, "bytes": bytes.len(),
-                "sha256": super::sha256(&bytes), "files": c.files, "unpacked": c.unpacked }),
+                &json!({ "ok": c.ok, "proves": "integrity", "note": NOTE, "issues": c.issues, "manifest": c.manifest,
+                "sdk": c.sdk, "bytes": bytes, "sha256": sha256, "files": c.files, "unpacked": c.unpacked }),
             ));
         } else {
             for i in &c.issues {
@@ -98,7 +113,7 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
             }
             err(&if c.ok {
                 format!(
-                    "{}: an export, {} files, {:.1} MB unpacked",
+                    "{}: whole, {} files, {:.1} MB unpacked. {NOTE}",
                     file.display(),
                     c.files,
                     c.unpacked as f64 / 1e6

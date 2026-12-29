@@ -10,7 +10,7 @@
 //!   web/               the page (`web/index.html`), its scripts and the web player, WebGPU and WebGL2
 //!   NOTICES.md         licences and credits
 //!
-//! The same project and the same SDK give the same bytes. [`check`] reads such an archive back, whoever made it.
+//! The same project and the same SDK give the same bytes. [`check`] reads such an archive back: is it whole?
 //! Desktop and server targets have their place in the format ([`LATER`]) and are refused here for now.
 
 mod assets;
@@ -19,6 +19,7 @@ pub mod cli;
 mod game;
 mod notices;
 mod sdk;
+mod twin;
 mod web;
 pub mod zip;
 
@@ -63,6 +64,8 @@ pub struct ExportOptions {
     pub game_module: Option<PathBuf>,
     /// Also writes the content of each archive in `<out>/<target>/`.
     pub folder: bool,
+    /// Also carries the builds for a memory shared between threads (the page must then be served isolated).
+    pub shared_memory: bool,
     pub lenient: bool,
 }
 
@@ -79,10 +82,11 @@ pub struct ExportResult {
 pub(crate) type Files = BTreeMap<String, Vec<u8>>;
 
 pub(crate) fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|x| format!("{x:02x}"))
-        .collect()
+    hex(&Sha256::digest(bytes))
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 pub(crate) fn issue(code: &str, file: Option<&Path>, message: String, fix: &str) -> Json {
@@ -166,7 +170,8 @@ pub fn export(o: &ExportOptions) -> ExportResult {
         return r;
     }
     let made = (|| {
-        let sdk = sdk::Sdk::open(&crate::project::absolute(&root))?;
+        let mut sdk = sdk::Sdk::open(&crate::project::absolute(&root))?;
+        sdk.shared = o.shared_memory;
         let game = game::read(o, &sdk)?;
         r.issues.extend(game.warnings.iter().cloned());
         let files = web::assemble(&game, &sdk, o)?;

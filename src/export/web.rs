@@ -1,11 +1,21 @@
 //! The archive for the web: the page, the player and the kits of the game, taken as they are in the SDK.
 
 use super::{
-    game::Game, manifest, notices, sdk::Sdk, ExportOptions, Files, MANIFEST, SCHEMA, WEB_ENTRY,
+    game::Game, manifest, notices, sdk::Sdk, twin::RENDERERS, ExportOptions, Files, MANIFEST,
+    SCHEMA, WEB_ENTRY,
 };
 use crate::json::pretty;
 use serde_json::{json, Map, Value as Json};
 use std::path::Path;
+
+/// What the page reads first, and the places it says, always the same ones, from its own folder.
+pub(crate) const PLAY_SCHEMA: &str = "gripforge.export-play/1";
+pub(crate) const PLACES: &[(&str, &str)] = &[
+    ("game", "../game/game.json"),
+    ("assets", "../game/assets/"),
+    ("kitModules", "../kits/kit-modules.json"),
+    ("player", "player/"),
+];
 
 /// The files of the player an export carries (its type declarations and its build report stay in the SDK).
 const PLAYER: &[&str] = &[
@@ -52,14 +62,18 @@ fn module(
         }
     }
     for key in ["shared", "pic"] {
-        if entry[key].is_object() {
+        if key == "shared" && !sdk.shared {
+            if let Some(o) = out.as_object_mut() {
+                o.shift_remove(key);
+            }
+        } else if entry[key].is_object() {
             out[key] = module(sdk, from, folder, &entry[key], files)?;
         }
     }
     Ok(out)
 }
 
-fn folder_of(id: &str) -> String {
+pub(crate) fn folder_of(id: &str) -> String {
     id.replace(['.', '-'], "_")
 }
 
@@ -209,7 +223,12 @@ pub(crate) fn assemble(game: &Game, sdk: &Sdk, o: &ExportOptions) -> Result<File
     files.insert("kits/kit-modules.json".into(), text(&out));
 
     // web/
-    for f in PLAYER {
+    let player = || {
+        PLAYER
+            .iter()
+            .filter(|f| sdk.shared || !f.contains("player-shared"))
+    };
+    for f in player() {
         files.insert(format!("web/player/{f}"), sdk.read(&sdk.player.join(f))?);
     }
     let said = |name: &str| -> Result<Json, Vec<Json>> {
@@ -223,9 +242,17 @@ pub(crate) fn assemble(game: &Game, sdk: &Sdk, o: &ExportOptions) -> Result<File
             )]
         })
     };
+    if !sdk.shared {
+        // The player reads there which builds it has: without them it runs on one thread, wherever the page is served.
+        let mut renderers = said("renderer-manifest.json")?;
+        if let Some(o) = renderers.as_object_mut() {
+            o.shift_remove("shared");
+        }
+        files.insert(RENDERERS.into(), text(&renderers));
+    }
     let mut package = said("player-package.json")?;
     if let Some(l) = package["files"].as_object_mut() {
-        l.retain(|f, _| PLAYER.contains(&f.as_str()));
+        l.retain(|f, _| player().any(|p| p == f));
     }
     files.insert("web/player/player-package.json".into(), text(&package));
     let mut modules = said("present-modules.json")?;
@@ -295,9 +322,11 @@ pub(crate) fn assemble(game: &Game, sdk: &Sdk, o: &ExportOptions) -> Result<File
     for (path, b) in &game.assets.files {
         files.insert(format!("game/assets/{path}"), b.clone());
     }
-    let play = json!({ "schema": "gripforge.export-play/1", "root": "../", "game": "../game/game.json", "assets": "../game/assets/",
-        "kitModules": "../kits/kit-modules.json", "player": "player/", "kits": presented, "physics": game.physics,
+    let mut play = json!({ "schema": PLAY_SCHEMA, "kits": presented, "physics": game.physics,
         "models": models, "textures": place(&game.assets.images) });
+    for (key, at) in PLACES {
+        play[key] = json!(at);
+    }
     files.insert("web/play.json".into(), text(&play));
     files.insert("game/game.json".into(), text(&game.json));
     files.insert(

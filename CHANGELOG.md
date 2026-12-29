@@ -8,8 +8,12 @@
   Every address in it is relative. Refused, nothing written: a missing file, a Git LFS pointer, a link, a path out of the
   project, a kit at another version than the SDK's, a game with its own Rust whose compiled module is not given
   (`--game-module`) or is not of its sources. The desktop and server targets answer `target_not_ready`.
-- **`gripforge-build export --check <file.zip>`**: is an archive an export, and only that. For an archive received too:
-  nothing is written nor run.
+- **`gripforge-build export --check <file.zip>`**: is an archive whole? A check of integrity, not of origin: it is not enough to
+  publish an archive, and its answer says so. Only the exact form an export writes is read (no extra field, comment, nor byte
+  outside the directory: what makes two programs see two contents in one zip), the files one at a time. `--sdk <dir>` compares the
+  page, the player and the kits with an SDK and names the files that differ.
+- The builds for a shared memory are out of an export, `--shared-memory` takes them. The posing options of `dev.builder` go to the
+  poser of the exported game.
 
 - **No secret in project.gripforge, recommended** (module-kits docs/design/sides.md § 3.3, step 9; decision of
   Damien of 09/12: recommended, never forbidden). A kit marks a key of its `configSchema` secret with `"x-secret": true` (name to be validated);

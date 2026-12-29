@@ -4,7 +4,7 @@
 //!
 //!   cargo test --test export
 
-use gripforge_compiler::export::check::check;
+use gripforge_compiler::export::check::{check, Checked};
 use gripforge_compiler::export::zip::{self, Limits};
 use gripforge_compiler::export::{export, ExportOptions, ExportResult};
 use serde_json::{json, Value as Json};
@@ -89,7 +89,7 @@ fn sdk(root: &Path) -> PathBuf {
     put_json(
         &sdk,
         &format!("{player}/renderer-manifest.json"),
-        &json!({ "backends": ["webgpu", "webgl2"] }),
+        &json!({ "backends": ["webgpu", "webgl2"], "shared": ["webgpu", "webgl2"] }),
     );
     put_json(
         &sdk,
@@ -169,6 +169,26 @@ fn archive(r: &ExportResult) -> Vec<u8> {
     std::fs::read(r.archives[0]["file"].as_str().unwrap()).unwrap()
 }
 
+fn sha256(b: &[u8]) -> String {
+    use sha2::Digest;
+    let hash = sha2::Sha256::digest(b);
+    hash.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The files of an archive the reading accepts.
+fn unzip(b: &[u8]) -> Files {
+    let mut files = Files::new();
+    zip::read(b, &Limits::default(), |p, b| {
+        files.insert(p.to_string(), b);
+    })
+    .unwrap();
+    files
+}
+
+fn checked(b: &[u8]) -> Checked {
+    check(b, &Limits::default(), None)
+}
+
 fn json_in(files: &Files, path: &str) -> Json {
     serde_json::from_slice(&files[path]).unwrap()
 }
@@ -179,8 +199,8 @@ fn an_export_holds_the_game_and_only_what_it_uses() {
     sdk(&root);
     let dir = game(&root, &project());
     let first = archive(&run(&root, &dir, "a"));
-    let files = zip::read(&first, &Limits::default()).unwrap();
-    let c = check(&first, &Limits::default());
+    let files = unzip(&first);
+    let c = checked(&first);
     assert!(c.ok, "{:#?}", c.issues);
     // The same project and the same SDK: the same bytes, wherever they are written.
     assert!(first == archive(&run(&root, &dir, "b")));
@@ -228,7 +248,7 @@ fn an_export_holds_the_game_and_only_what_it_uses() {
     let passport = "game/assets/models/tree.gfmesh.json";
     assert_eq!(json_in(&files, passport), Json::Null);
     put(&dir, "models/tree.gfmesh.json", r#"{"kits":{}}"#);
-    let with = zip::read(&archive(&run(&root, &dir, "c")), &Limits::default()).unwrap();
+    let with = unzip(&archive(&run(&root, &dir, "c")));
     assert_eq!(json_in(&with, passport), json!({ "kits": {} }));
     let g = json_in(&files, "game/game.json");
     let text = g.to_string();
@@ -390,8 +410,8 @@ fn a_project_with_its_own_rust_needs_its_compiled_module() {
         &source,
     )]));
     let zip = archive(&given());
-    let files = zip::read(&zip, &Limits::default()).unwrap();
-    assert!(check(&zip, &Limits::default()).ok);
+    let files = unzip(&zip);
+    assert!(checked(&zip).ok);
     let order = json_in(&files, "game/game.json")["lock"]["order"].clone();
     let order: Vec<&str> = order
         .as_array()
@@ -409,14 +429,20 @@ fn a_project_with_its_own_rust_needs_its_compiled_module() {
 
 // ---- archives made to harm
 
-/// One entry of a zip written by hand: every field may lie.
+/// A file of a zip written by hand: what it says of itself may lie, and it may carry what no export has.
+#[derive(Clone)]
 struct Raw<'a> {
     name: &'a [u8],
     data: &'a [u8],
     size: u32,
+    crc: u32,
     mode: u32,
     flags: u16,
     method: u16,
+    /// Extra fields: before the content, in the directory.
+    extra: [Vec<u8>; 2],
+    /// Absent of the directory.
+    hidden: bool,
 }
 
 fn raw<'a>(name: &'a str, data: &'a [u8]) -> Raw<'a> {
@@ -424,9 +450,12 @@ fn raw<'a>(name: &'a str, data: &'a [u8]) -> Raw<'a> {
         name: name.as_bytes(),
         data,
         size: data.len() as u32,
+        crc: crc(data),
         mode: 0o100_644,
-        flags: 0,
+        flags: 1 << 11,
         method: 0,
+        extra: Default::default(),
+        hidden: false,
     }
 }
 
@@ -436,44 +465,57 @@ fn crc(b: &[u8]) -> u32 {
     c.sum()
 }
 
-fn raw_zip(entries: &[Raw], same_place: bool) -> Vec<u8> {
-    let (mut out, mut dir) = (Vec::new(), Vec::new());
+/// `before`: the bytes before the first file; `comment`: after the end.
+fn raw_zip_in(entries: &[Raw], before: &[u8], comment: &[u8]) -> Vec<u8> {
+    let (mut out, mut dir) = (before.to_vec(), Vec::new());
     for e in entries {
-        let at = if same_place { 0 } else { out.len() as u32 };
+        let at = out.len() as u32;
         let mut c = Vec::new();
-        for v in [e.flags, e.method, 0, 33] {
+        for v in [20, e.flags, e.method, 0, 33] {
             c.extend(v.to_le_bytes());
         }
-        for v in [crc(e.data), e.data.len() as u32, e.size] {
+        for v in [e.crc, e.data.len() as u32, e.size] {
             c.extend(v.to_le_bytes());
         }
         c.extend((e.name.len() as u16).to_le_bytes());
-        c.extend([0, 0]);
-        out.extend(b"PK\x03\x04\x14\0");
+        out.extend(b"PK\x03\x04");
         out.extend(&c);
-        out.extend(e.name);
-        out.extend(e.data);
-        dir.extend(b"PK\x01\x02\x14\x03\x14\0");
+        out.extend((e.extra[0].len() as u16).to_le_bytes());
+        for part in [e.name, &e.extra[0], e.data] {
+            out.extend(part);
+        }
+        if e.hidden {
+            continue;
+        }
+        dir.extend(b"PK\x01\x02\x14\x03");
         dir.extend(&c);
+        dir.extend((e.extra[1].len() as u16).to_le_bytes());
         dir.extend([0; 6]);
         dir.extend((e.mode << 16).to_le_bytes());
         dir.extend(at.to_le_bytes());
         dir.extend(e.name);
+        dir.extend(&e.extra[1]);
     }
     let at = out.len() as u32;
+    let count = entries.iter().filter(|e| !e.hidden).count() as u16;
     out.extend(&dir);
     out.extend(b"PK\x05\x06\0\0\0\0");
     for _ in 0..2 {
-        out.extend((entries.len() as u16).to_le_bytes());
+        out.extend(count.to_le_bytes());
     }
     out.extend((dir.len() as u32).to_le_bytes());
     out.extend(at.to_le_bytes());
-    out.extend([0, 0]);
+    out.extend((comment.len() as u16).to_le_bytes());
+    out.extend(comment);
     out
 }
 
+fn raw_zip(entries: &[Raw]) -> Vec<u8> {
+    raw_zip_in(entries, b"", b"")
+}
+
 fn refusals(b: &[u8]) -> Vec<String> {
-    let c = check(b, &Limits::default());
+    let c = checked(b);
     assert!(!c.ok);
     c.issues
         .iter()
@@ -500,66 +542,101 @@ fn a_hostile_zip_is_refused_before_anything_is_unpacked() {
         "",
     ] {
         assert_eq!(
-            refusals(&raw_zip(&[raw(name, b"{}")], false)),
+            refusals(&raw_zip(&[raw(name, b"{}")])),
             ["path_invalid"],
             "{name:?}"
         );
     }
-    let link = Raw {
-        mode: 0o120_777,
-        ..raw("game/link.json", b"/etc/passwd")
-    };
-    assert_eq!(refusals(&raw_zip(&[link], false)), ["link"]);
-    let pipe = Raw {
-        mode: 0o010_644,
-        ..raw("game/pipe.json", b"")
-    };
-    assert_eq!(refusals(&raw_zip(&[pipe], false)), ["link"]);
-    let secret = Raw {
-        flags: 1,
-        ..raw("game/a.json", b"{}")
-    };
-    assert_eq!(refusals(&raw_zip(&[secret], false)), ["encrypted"]);
-    let other = Raw {
-        method: 12,
-        ..raw("game/a.json", b"{}")
-    };
-    assert_eq!(refusals(&raw_zip(&[other], false)), ["zip_unsupported"]);
     let bytes = Raw {
         name: b"game/\xff.json",
         ..raw("", b"{}")
     };
-    assert_eq!(refusals(&raw_zip(&[bytes], false)), ["path_invalid"]);
+    assert_eq!(refusals(&raw_zip(&[bytes])), ["path_invalid"]);
     for (a, b) in [
         ("game/A.json", "game/a.json"),
         ("game/a.json", "game/a.json"),
         ("game/É.json", "game/é.json"),
+        // One file on macOS: composed and decomposed, the long s.
+        ("game/\u{e9}.json", "game/e\u{301}.json"),
+        ("game/s.json", "game/\u{17f}.json"),
         ("game/a", "game/a/b.json"),
         ("game/A/b.json", "game/a"),
     ] {
         assert_eq!(
-            refusals(&raw_zip(&[raw(a, b"1"), raw(b, b"1")], false)),
+            refusals(&raw_zip(&[raw(a, b"1"), raw(b, b"1")])),
             ["duplicate"],
             "{a} {b}"
         );
     }
-    // Two names on the same bytes.
-    let twice = raw_zip(
-        &[raw("game/a.json", b"{}"), raw("game/a.json", b"{}")],
-        true,
-    );
-    assert!(refusals(&twice).contains(&"duplicate".to_string()));
     assert_eq!(
         refusals(b"not a zip at all, by far too short or not"),
         ["zip_invalid"]
     );
-    let good = raw_zip(&[raw("game/a.json", b"{}")], false);
-    assert_eq!(refusals(&good[..good.len() - 4]), ["zip_invalid"]);
-    // A program with a zip behind it.
-    assert_eq!(
-        refusals(&[b"MZ program".as_slice(), &good].concat()),
-        ["zip_invalid"]
-    );
+}
+
+/// What programs read differently in one zip: whatever is not exactly what an export writes is refused.
+#[test]
+fn a_zip_that_could_be_read_in_two_ways_is_refused() {
+    let one = raw("game/a.json", b"{}");
+    let good = raw_zip(std::slice::from_ref(&one));
+    // The one form: what the reading of these bytes accepts, so that each refusal below is about its own change.
+    zip::read(good.as_slice(), &Limits::default(), |_, _| {}).unwrap();
+    // The field 0x7075 gives a file another name to the programs that read it.
+    let other_name = {
+        let name = b"web/index.html";
+        let mut f = vec![0x75, 0x70, name.len() as u8 + 5, 0, 1];
+        f.extend(crc(one.name).to_le_bytes());
+        f.extend(name);
+        f
+    };
+    let changed = |change: &dyn Fn(&mut Raw)| {
+        let mut e = one.clone();
+        change(&mut e);
+        raw_zip(&[e])
+    };
+    let hidden = Raw {
+        hidden: true,
+        ..raw("web/evil.html", b"<p>")
+    };
+    // A second whole directory in the comment of the first.
+    let second = raw_zip_in(&[raw("web/evil.html", b"<p>")], &good, b"");
+    let cases: [(&str, Vec<u8>); 14] = [
+        (
+            "extra before the content",
+            changed(&|e| e.extra[0] = other_name.clone()),
+        ),
+        (
+            "extra in the directory",
+            changed(&|e| e.extra[1] = other_name.clone()),
+        ),
+        (
+            "a file absent of the directory",
+            raw_zip(&[one.clone(), hidden.clone()]),
+        ),
+        ("the same, first", raw_zip(&[hidden, one.clone()])),
+        (
+            "a comment",
+            raw_zip_in(std::slice::from_ref(&one), b"", b"note"),
+        ),
+        (
+            "a second directory in the comment",
+            raw_zip_in(std::slice::from_ref(&one), b"", &second[good.len()..]),
+        ),
+        (
+            "a program before it",
+            raw_zip_in(std::slice::from_ref(&one), b"MZ program", b""),
+        ),
+        ("bytes after it", [good.as_slice(), b"x"].concat()),
+        ("cut", good[..good.len() - 4].to_vec()),
+        ("a link", changed(&|e| e.mode = 0o120_777)),
+        ("encrypted", changed(&|e| e.flags |= 1)),
+        ("sizes after the content", changed(&|e| e.flags |= 8)),
+        ("a name that is not said UTF-8", changed(&|e| e.flags = 0)),
+        ("another compression", changed(&|e| e.method = 12)),
+    ];
+    for (what, zip) in cases {
+        assert_eq!(refusals(&zip), ["zip_invalid"], "{what}");
+    }
 }
 
 #[test]
@@ -570,11 +647,41 @@ fn a_bomb_is_refused() {
     let bomb = |size| Raw {
         method: 8,
         size,
+        crc: crc(&vec![0; 8 << 20]),
         ..raw("game/zero.bin", &packed)
     };
-    assert_eq!(refusals(&raw_zip(&[bomb(8 << 20)], false)), ["bomb"]);
+    assert_eq!(refusals(&raw_zip(&[bomb(8 << 20)])), ["bomb"]);
     // It says it is small: unpacking stops at what it says.
-    assert_eq!(refusals(&raw_zip(&[bomb(100)], false)), ["bomb"]);
+    assert_eq!(refusals(&raw_zip(&[bomb(100)])), ["bomb"]);
+    // Bytes behind the end of the content, that another program could read.
+    let more = [packed.as_slice(), b"more"].concat();
+    let behind = Raw {
+        method: 8,
+        size: 8 << 20,
+        ..raw("game/zero.bin", &more)
+    };
+    let wide = Limits {
+        ratio: 5000,
+        ..Default::default()
+    };
+    let code = |b: &[u8]| check(b, &wide, None).issues[0]["code"].clone();
+    assert_eq!(code(&raw_zip(&[bomb(8 << 20)])), "manifest_missing");
+    assert_eq!(code(&raw_zip(&[behind])), "bomb");
+    // Many small files that each pass: stopped on their sum, and never more than one in memory.
+    let names: Vec<String> = (0..200).map(|i| format!("game/{i:03}.bin")).collect();
+    let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+    std::io::Write::write_all(&mut e, &vec![0; 1 << 20]).unwrap();
+    let mega = e.finish().unwrap();
+    let many: Vec<Raw> = names
+        .iter()
+        .map(|n| Raw {
+            method: 8,
+            size: 1 << 20,
+            crc: crc(&vec![0; 1 << 20]),
+            ..raw(n, &mega)
+        })
+        .collect();
+    assert_eq!(refusals(&raw_zip(&many)), ["bomb"]);
     let small = Limits {
         files: 1,
         file_bytes: 4,
@@ -582,7 +689,7 @@ fn a_bomb_is_refused() {
         ratio: 200,
     };
     let codes = |entries: &[Raw]| {
-        check(&raw_zip(entries, false), &small)
+        check(raw_zip(entries).as_slice(), &small, None)
             .issues
             .iter()
             .map(|i| i["code"].as_str().unwrap().to_string())
@@ -600,7 +707,7 @@ fn an_archive_that_is_not_what_its_manifest_says_is_refused() {
     let root = tmp("changed");
     sdk(&root);
     let good = archive(&run(&root, &game(&root, &project()), "o"));
-    let files = zip::read(&good, &Limits::default()).unwrap();
+    let files = unzip(&good);
     let changed = |change: &dyn Fn(&mut Files)| {
         let mut f = files.clone();
         change(&mut f);
@@ -702,6 +809,148 @@ fn an_archive_that_is_not_what_its_manifest_says_is_refused() {
     );
 }
 
+/// Against the SDK it was made with, the files that are not that SDK's are named; without it, the check only says that the
+/// archive is whole.
+#[test]
+fn the_page_the_player_and_the_kits_are_compared_with_the_sdk() {
+    let root = tmp("twin");
+    let sdk = sdk(&root);
+    let good = archive(&run(&root, &game(&root, &project()), "o"));
+    let against = |b: &[u8]| check(b, &Limits::default(), Some(&sdk));
+    let c = against(&good);
+    assert!(c.ok, "{:#?}", c.issues);
+    assert_eq!(
+        c.sdk.unwrap(),
+        json!({ "version": "9.9.9", "commit": "abc", "differs": [] })
+    );
+    let files = unzip(&good);
+    for (path, bytes) in [
+        ("web/index.html", b"another page".as_slice()),
+        ("web/play.mjs", b"y"),
+        ("web/more.mjs", b"x"),
+        ("web/player/presenter.html", b"y"),
+        ("web/player/renderer-manifest.json", b"{}"),
+        ("web/player/webgl2/player_bg.wasm", b"\0asm\x01\0\0\0more"),
+        (
+            "kits/game_engine/web/kit.game.engine.wasm",
+            b"\0asm\x01\0\0\0more",
+        ),
+        ("kits/tool/tool.mjs", b"x"),
+    ] {
+        let mut f = files.clone();
+        f.insert(path.into(), bytes.to_vec());
+        // Its manifest made again: whole, and not the one of the SDK.
+        let mut m = json_in(&f, "export.json");
+        f.remove("export.json");
+        let total: usize = f.values().map(Vec::len).sum();
+        m["size"] = json!({ "files": f.len(), "bytes": total });
+        m["files"] = f
+            .iter()
+            .map(|(p, b)| json!({ "path": p, "size": b.len(), "sha256": sha256(b) }))
+            .collect();
+        f.insert("export.json".into(), m.to_string().into_bytes());
+        let zip = zip::write(&f).unwrap();
+        assert!(checked(&zip).ok, "{path}: {:#?}", checked(&zip).issues);
+        let c = against(&zip);
+        assert_eq!(c.sdk.unwrap()["differs"], json!([path]));
+        assert_eq!(c.issues[0]["code"], "sdk_differs");
+    }
+    // An address that leads out of the export: refused with no SDK given.
+    let play = |at: &str, v: Json| {
+        let mut j = json_in(&files, "web/play.json");
+        j[at] = v;
+        ("web/play.json", j)
+    };
+    let mut kits = json_in(&files, "kits/kit-modules.json");
+    kits["kits"]["game.engine"]["page"] = json!("https://evil.test/page.mjs");
+    for (path, j) in [
+        play("player", json!("https://evil.test/player/")),
+        play("kitModules", json!("//evil.test/kits.json")),
+        play("models", json!({ "a": "../game/assets/../../x.glb" })),
+        ("kits/kit-modules.json", kits),
+    ] {
+        let mut f = files.clone();
+        f.insert(path.into(), j.to_string().into_bytes());
+        let c = checked(&zip::write(&f).unwrap());
+        let said = json!([path, "file_invalid"]);
+        assert!(
+            c.issues
+                .iter()
+                .any(|i| json!([i["path"], i["code"]]) == said),
+            "{:#?}",
+            c.issues
+        );
+    }
+    put_json(
+        &root,
+        "sdk/sdk.json",
+        &json!({ "version": "9.9.8", "commit": "abc" }),
+    );
+    let c = against(&good);
+    assert_eq!((c.ok, &c.issues[0]["code"]), (false, &json!("sdk_other")));
+}
+
+/// The builds for a memory shared between threads: only when they are asked.
+#[test]
+fn the_shared_memory_is_left_out_unless_asked() {
+    let root = tmp("shared");
+    sdk(&root);
+    let dir = game(&root, &project());
+    let made = |shared_memory| {
+        let r = export(&ExportOptions {
+            project: Some(dir.clone()),
+            out: Some(root.join("o")),
+            sdk: Some(root.join("sdk")),
+            shared_memory,
+            ..Default::default()
+        });
+        let c = check(
+            archive(&r).as_slice(),
+            &Limits::default(),
+            Some(&root.join("sdk")),
+        );
+        assert!(c.ok, "{:#?}", c.issues);
+        unzip(&archive(&r))
+    };
+    let renderers = "web/player/renderer-manifest.json";
+    for (asked, files) in [(false, made(false)), (true, made(true))] {
+        assert_eq!(files.keys().any(|f| f.contains("shared")), asked);
+        let kits = json_in(&files, "kits/kit-modules.json");
+        assert_eq!(kits["kits"]["game.engine"].get("shared").is_some(), asked);
+        assert_eq!(json_in(&files, renderers).get("shared").is_some(), asked);
+    }
+}
+
+/// How dev.builder places the lights and the cameras of the game being made is how the poser places them in the export.
+#[test]
+fn the_posing_options_of_the_project_go_with_the_game() {
+    use gripforge_scene_format::code::Options;
+    let root = tmp("posing");
+    sdk(&root);
+    for config in [json!({ "lights": false, "lookAhead": 4.5 }), json!({})] {
+        let mut p = project();
+        // A light nobody places is refused: none here.
+        p["data"]["scenes"][0]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        let all = p["installed"].as_array_mut().unwrap();
+        all.iter_mut().find(|k| k["id"] == "dev.builder").unwrap()["config"] = config;
+        let g = json_in(
+            &unzip(&archive(&run(&root, &game(&root, &p), "o"))),
+            "game/game.json",
+        );
+        let installed = g["project"]["installed"].as_array().unwrap();
+        let poser = installed.iter().find(|k| k["id"] == "scene.poser").unwrap();
+        let as_dev = json!({ "installed": [{ "id": "dev.builder", "config": poser["config"] }] });
+        let (made, tried) = (Options::of(&as_dev), Options::of(&p));
+        assert_eq!(
+            (made.lights, made.cameras, made.look_ahead),
+            (tried.lights, tried.cameras, tried.look_ahead)
+        );
+    }
+}
+
 #[test]
 fn the_command_line() {
     let run = |argv: &[&str]| {
@@ -729,7 +978,17 @@ fn the_command_line() {
     assert_eq!(code, 0, "{out}");
     let file = at("o/small-1.2.0-web.zip");
     assert!(root.join("o/web/export.json").is_file());
-    assert_eq!(run(&["export", "--check", &file]).0, 0);
+    let (code, out, _) = run(&["export", "--check", &file, "--sdk", &at("sdk"), "--json"]);
+    let said: Json = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, &said["proves"]), (0, &json!("integrity")), "{out}");
+    assert!(said["note"]
+        .as_str()
+        .unwrap()
+        .contains("not enough to publish"));
+    let bytes = std::fs::read(&file).unwrap();
+    assert_eq!(said["sha256"], json!(sha256(&bytes)));
+    let (code, _, err) = run(&["export", "--check", &file]);
+    assert!(code == 0 && err.contains("does not say who made"), "{err}");
     assert_eq!(run(&["export", "--check", &at("sdk/sdk.json")]).0, 1);
     assert_eq!(run(&["export", "--check", &at("none.zip")]).0, 1);
     for wrong in [

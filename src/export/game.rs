@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 /// Where the exported game.json keeps its scenes as the project wrote them, for the poser (its `SCENE_DOCS`).
 pub const SCENE_TREES: &str = "scene_trees";
+/// The development kit that poses the scenes while the game is made: its config goes to the poser.
+const POSED_BY: &str = "dev.builder";
 /// The custom section of a compiled game code with the digest of its sources (crate::crate_gen).
 const SOURCES_SECTION: &str = "gripforge.sources";
 
@@ -171,12 +173,16 @@ fn code(
 }
 
 /// Puts the module `id` last in the game: installed and locked, as the build puts `game.main`.
-fn add_module(game: &mut Json, id: &str, version: &str) {
+fn add_module(game: &mut Json, id: &str, version: &str, config: Option<Json>) {
     if let Some(a) = game
         .pointer_mut("/project/installed")
         .and_then(Json::as_array_mut)
     {
-        a.push(json!({ "id": id, "version": version, "enabled": true }));
+        let mut entry = json!({ "id": id, "version": version, "enabled": true });
+        if let Some(c) = config {
+            entry["config"] = c;
+        }
+        a.push(entry);
     }
     if let Some(a) = game.pointer_mut("/lock/order").and_then(Json::as_array_mut) {
         a.push(json!(id));
@@ -266,6 +272,12 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
         .filter(|k| k["enabled"] == false)
         .filter_map(|k| k["id"].as_str().map(str::to_string))
         .collect();
+    // How dev.builder places the scenes (`lights`, `cameras`, `lookAhead`) is the game's: the poser does the same with it.
+    let posing = resolved["installed"]
+        .as_array()
+        .and_then(|a| a.iter().find(|k| k["id"] == POSED_BY))
+        .map(|k| k["config"].clone())
+        .filter(Json::is_object);
     let mut out: Vec<&str> = DEV_KITS.to_vec();
     out.extend([DEBUG_KIT, GAME_MODULE]);
     out.extend(off.iter().map(String::as_str));
@@ -334,12 +346,13 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
     game["physics"] = json!(physics);
     let (poser, poser_version) = sdk.poser()?;
     // The poser before the game's code: a code finds its scene posed, as in the development mode.
-    add_module(&mut game, &poser, &poser_version);
+    add_module(&mut game, &poser, &poser_version, posing);
     if let Some(c) = &code {
         add_module(
             &mut game,
             &c.id,
             c.entry["version"].as_str().unwrap_or("0.1.0"),
+            None,
         );
     }
     let module = code.as_ref().map_or(poser, |c| c.id.clone());

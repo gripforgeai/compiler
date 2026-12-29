@@ -1,28 +1,33 @@
-//! The archive itself. [`write`] gives the same bytes for the same files: sorted by path, one date (1980-01-01, the
-//! first a zip can say), one compressor. [`read`] trusts nothing of an archive someone sends: the names, the sizes, the
-//! place of each file and its checksum are all verified, and nothing is unpacked past the limits.
+//! The archive itself, in ONE form: [`write`] gives the same bytes for the same files (sorted by path, one date, one
+//! compressor, a line of the directory for each file and nothing else), and [`read`] takes that form only. A zip says a
+//! file twice, before its content and in the directory at the end, and has room for more (extra fields, comments, bytes
+//! nobody names): programs disagree on what they believe. Here every header read is compared, byte for byte, with the one
+//! [`write`] would have written, so that no other program can see in an accepted archive another file than this one did.
 //! No ZIP64: an archive stays under 4 GiB and 65 535 files.
 
 use super::Files;
-use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression, Crc};
-use std::collections::HashMap;
-use std::io::{Error, Read, Result, Write};
+use flate2::{bufread::DeflateDecoder, write::DeflateEncoder, Compression, Crc};
+use std::collections::HashSet;
+use std::io::{BufRead, Error, Read, Result, Write};
 
-const LOCAL: u32 = 0x0403_4b50;
-const CENTRAL: u32 = 0x0201_4b50;
-const END: u32 = 0x0605_4b50;
-/// 1980-01-01 00:00.
-const DATE: u16 = 0x0021;
-/// The name is UTF-8.
+const LOCAL: &[u8] = b"PK\x03\x04";
+const CENTRAL: &[u8] = b"PK\x01\x02";
+const END: &[u8] = b"PK\x05\x06";
+/// Before each content: the signature, then the fields of [`Entry::common`].
+const HEAD: usize = 30;
+/// The version that reads it (2.0), the name in UTF-8, 1980-01-01 00:00 (the first date a zip can say).
+const VERSION: u16 = 20;
 const UTF8: u16 = 1 << 11;
+const DATE: u16 = 0x0021;
 
-/// What [`read`] accepts.
+/// The bounds of an archive, the same to write one and to read it.
 #[derive(Debug, Clone)]
 pub struct Limits {
     pub files: usize,
+    /// One file, unpacked: the most memory a reading takes.
     pub file_bytes: u64,
     pub total_bytes: u64,
-    /// The most a file over 1 MiB may grow when it is unpacked.
+    /// The most a file over 1 MiB, or an archive over 64 MiB, may grow when it is unpacked.
     pub ratio: u64,
 }
 
@@ -30,11 +35,64 @@ impl Default for Limits {
     fn default() -> Self {
         Limits {
             files: 20_000,
-            file_bytes: 512 << 20,
+            file_bytes: 256 << 20,
             total_bytes: 2 << 30,
             ratio: 200,
         }
     }
+}
+
+/// What the archive says of a file.
+struct Entry {
+    name: String,
+    method: u16,
+    crc: u32,
+    packed: u32,
+    size: u32,
+    at: u32,
+}
+
+impl Entry {
+    /// The fields its two headers share, up to the length of the extra field (none).
+    fn common(&self) -> Vec<u8> {
+        let mut b = Vec::with_capacity(HEAD);
+        for v in [VERSION, UTF8, self.method, 0, DATE] {
+            b.extend(v.to_le_bytes());
+        }
+        for v in [self.crc, self.packed, self.size, self.name.len() as u32] {
+            b.extend(v.to_le_bytes());
+        }
+        b
+    }
+
+    fn local(&self) -> Vec<u8> {
+        [LOCAL, &self.common(), self.name.as_bytes()].concat()
+    }
+
+    fn central(&self) -> Vec<u8> {
+        // Made by Unix, so that the mode is read: a plain file, 0644.
+        let by = (3u16 << 8 | VERSION).to_le_bytes();
+        let mode = (0o100_644u32 << 16).to_le_bytes();
+        let at = self.at.to_le_bytes();
+        let name = self.name.as_bytes();
+        [CENTRAL, &by, &self.common(), &[0; 6], &mode, &at, name].concat()
+    }
+}
+
+/// What follows the last file: the directory, then the end of the archive.
+fn tail(entries: &[Entry], at: u32) -> Vec<u8> {
+    let mut b: Vec<u8> = entries.iter().flat_map(Entry::central).collect();
+    let size = b.len() as u32;
+    b.extend(END);
+    b.extend([0; 4]);
+    for _ in 0..2 {
+        b.extend((entries.len() as u16).to_le_bytes());
+    }
+    for v in [size, at] {
+        b.extend(v.to_le_bytes());
+    }
+    b.extend([0; 2]);
+    b
 }
 
 fn crc(b: &[u8]) -> u32 {
@@ -43,10 +101,54 @@ fn crc(b: &[u8]) -> u32 {
     c.sum()
 }
 
+/// A name as every system compares it: macOS ignores how an accent is written, macOS and Windows ignore the case.
+fn folded(name: &str) -> String {
+    let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
+    let one = nfd.normalize(name).to_uppercase().to_lowercase();
+    nfd.normalize(&one).into_owned()
+}
+
+/// The names already taken, as every system compares them.
+#[derive(Default)]
+struct Names {
+    files: HashSet<String>,
+    folders: HashSet<String>,
+}
+
+impl Names {
+    /// Takes `name`; why it cannot be with the others, or `None`.
+    fn take(&mut self, name: &str) -> Option<&'static str> {
+        let name = folded(name);
+        let parents: Vec<String> = name
+            .match_indices('/')
+            .map(|(i, _)| name[..i].to_string())
+            .collect();
+        let both = parents.iter().any(|p| self.files.contains(p)) || self.folders.contains(&name);
+        self.folders.extend(parents);
+        if !self.files.insert(name) {
+            return Some("the same file as another one on a system that ignores the case or how an accent is written");
+        }
+        both.then_some("a file and a folder at once")
+    }
+}
+
 /// The archive of `files`.
 pub fn write(files: &Files) -> Result<Vec<u8>> {
-    if files.len() >= 0xffff {
-        return Err(Error::other("too many files for a zip (65 534 at most)"));
+    let limits = Limits::default();
+    let mut names = Names::default();
+    let mut total = 0;
+    for (name, data) in files {
+        total += data.len() as u64;
+        let large = data.len() as u64 > limits.file_bytes;
+        let why = path_problem(name)
+            .or_else(|| names.take(name))
+            .or_else(|| large.then_some("over 256 MiB"));
+        if let Some(why) = why {
+            return Err(Error::other(format!("{name}: {why}")));
+        }
+    }
+    if files.len() > limits.files || total > limits.total_bytes {
+        return Err(Error::other("over 20 000 files or 2 GiB"));
     }
     let list: Vec<(&String, &Vec<u8>)> = files.iter().collect();
     let workers = std::thread::available_parallelism()
@@ -66,7 +168,7 @@ pub fn write(files: &Files) -> Result<Vec<u8>> {
             });
         }
     });
-    let (mut out, mut central) = (Vec::new(), Vec::new());
+    let (mut out, mut entries) = (Vec::new(), Vec::new());
     for ((name, data), done) in list.iter().zip(packed) {
         let deflated = done
             .into_inner()
@@ -78,45 +180,19 @@ pub fn write(files: &Files) -> Result<Vec<u8>> {
         } else {
             (0, data)
         };
-        let at = out.len();
-        if at + body.len() + central.len() + name.len() + 256 > u32::MAX as usize
-            || data.len() > u32::MAX as usize
-        {
-            return Err(Error::other("the archive is over 4 GiB"));
-        }
-        let mut common = Vec::new();
-        for v in [UTF8, method, 0, DATE] {
-            common.extend(v.to_le_bytes());
-        }
-        for v in [crc(data), body.len() as u32, data.len() as u32] {
-            common.extend(v.to_le_bytes());
-        }
-        common.extend((name.len() as u16).to_le_bytes());
-        common.extend(0u16.to_le_bytes());
-        out.extend(LOCAL.to_le_bytes());
-        out.extend(20u16.to_le_bytes());
-        out.extend(&common);
-        out.extend(name.as_bytes());
+        let e = Entry {
+            name: name.to_string(),
+            method,
+            crc: crc(data),
+            packed: body.len() as u32,
+            size: data.len() as u32,
+            at: out.len() as u32,
+        };
+        out.extend(e.local());
         out.extend(body);
-        central.extend(CENTRAL.to_le_bytes());
-        // Made by Unix, so that the mode below is read: a plain file, 0644.
-        central.extend((3u16 << 8 | 20).to_le_bytes());
-        central.extend(20u16.to_le_bytes());
-        central.extend(&common);
-        central.extend([0u8; 6]);
-        central.extend((0o100_644u32 << 16).to_le_bytes());
-        central.extend((at as u32).to_le_bytes());
-        central.extend(name.as_bytes());
+        entries.push(e);
     }
-    let at = out.len() as u32;
-    out.extend(&central);
-    out.extend(END.to_le_bytes());
-    out.extend([0u8; 4]);
-    out.extend((files.len() as u16).to_le_bytes());
-    out.extend((files.len() as u16).to_le_bytes());
-    out.extend((central.len() as u32).to_le_bytes());
-    out.extend(at.to_le_bytes());
-    out.extend(0u16.to_le_bytes());
+    out.extend(tail(&entries, out.len() as u32));
     Ok(out)
 }
 
@@ -179,279 +255,138 @@ pub fn path_problem(p: &str) -> Option<&'static str> {
     None
 }
 
-fn u16_at(b: &[u8], at: usize) -> Option<usize> {
-    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize)
-}
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
-
-struct Entry {
-    name: String,
-    dir: bool,
-    flags: usize,
-    method: usize,
-    crc: u32,
-    packed: u64,
-    size: u64,
-    at: usize,
+/// Fills `b`, or says the archive is cut.
+fn fill(r: &mut impl Read, b: &mut [u8]) -> std::result::Result<(), Refusal> {
+    r.read_exact(b)
+        .map_err(|_| no("zip_invalid", "", "not a zip, or a zip cut"))
 }
 
-/// One line of the central directory at `at`: the entry and where the next one starts.
-fn entry(b: &[u8], at: usize) -> std::result::Result<(Entry, usize), Refusal> {
-    let cut = || {
-        no(
-            "zip_invalid",
-            "",
-            "the central directory is cut or malformed",
-        )
-    };
-    let long = |i| u32_at(b, at + i).ok_or_else(cut);
-    let short = |i| u16_at(b, at + i).ok_or_else(cut);
-    if long(0)? != CENTRAL {
-        return Err(cut());
-    }
-    let (n, extra, comment) = (short(28)?, short(30)?, short(32)?);
-    let raw = b.get(at + 46..at + 46 + n).ok_or_else(cut)?;
-    let end = at + 46 + n + extra + comment;
-    if end > b.len() {
-        return Err(cut());
-    }
-    let name = std::str::from_utf8(raw)
-        .map_err(|_| no("path_invalid", &String::from_utf8_lossy(raw), "not UTF-8"))?
-        .to_string();
-    let dir = name.ends_with('/');
-    // The kind of the file in its Unix mode, whatever system the archive says it comes from: a link, a device, a pipe
-    // never comes in.
-    let kind = (long(38)? >> 16) & 0o170_000;
-    if !matches!(kind, 0 | 0o100_000 | 0o040_000) {
-        return Err(no("link", &name, "a link or a special file"));
-    }
-    if kind != 0 && (kind == 0o040_000) != dir {
-        return Err(no(
-            "zip_invalid",
-            &name,
-            "a folder said to be a file, or the reverse",
-        ));
-    }
-    let flags = short(8)?;
-    if flags & 1 != 0 || flags & (1 << 6) != 0 || flags & (1 << 13) != 0 {
-        return Err(no("encrypted", &name, "encrypted"));
-    }
-    let method = short(10)?;
-    if method != 0 && method != 8 {
-        return Err(no(
-            "zip_unsupported",
-            &name,
-            format!("compression method {method}: only stored and deflated files are read"),
-        ));
-    }
-    let (packed, size, start) = (long(20)?, long(24)?, long(42)?);
-    if [packed, size, start].contains(&u32::MAX) || short(34)? != 0 {
-        return Err(no("zip_unsupported", &name, "ZIP64 or several volumes"));
-    }
-    Ok((
-        Entry {
-            name,
-            dir,
-            flags,
-            method,
-            crc: long(16)?,
-            packed: packed.into(),
-            size: size.into(),
-            at: start as usize,
-        },
-        end,
-    ))
-}
-
-/// The files of the archive `b`, or every reason to refuse it.
-pub fn read(b: &[u8], limits: &Limits) -> std::result::Result<Files, Vec<Refusal>> {
-    let one = |r: Refusal| vec![r];
-    let from = b.len().saturating_sub(22 + 0xffff);
-    let end = (from..=b.len().saturating_sub(22))
-        .rev()
-        .find(|&i| {
-            u32_at(b, i) == Some(END) && u16_at(b, i + 20).map(|c| i + 22 + c) == Some(b.len())
-        })
-        .ok_or_else(|| one(no("zip_invalid", "", "not a zip, or a zip cut")))?;
-    let get = |i| u16_at(b, end + i).unwrap_or(0);
-    let long = |i| u32_at(b, end + i).unwrap_or(u32::MAX);
-    let (count, size, start) = (get(10), long(12) as usize, long(16) as usize);
-    if get(4) != 0 || get(6) != 0 || get(8) != count || count == 0xffff || long(16) == u32::MAX {
-        return Err(one(no("zip_unsupported", "", "ZIP64 or several volumes")));
-    }
-    // Nothing before nor between: a file that is also something else is not an export.
-    if start.checked_add(size) != Some(end) {
-        return Err(one(no(
-            "zip_invalid",
-            "",
-            "the central directory is not where the end of the archive says",
-        )));
-    }
-    if count > limits.files {
-        return Err(one(no(
-            "too_many_files",
-            "",
-            format!("{count} files, {} at most", limits.files),
-        )));
-    }
-    let (mut entries, mut wrong) = (Vec::new(), Vec::new());
-    let mut at = start;
-    for _ in 0..count {
-        // A line that cannot be read leaves the next ones unknown.
-        let (e, next) = entry(&b[..end], at).map_err(one)?;
-        entries.push(e);
-        at = next;
-    }
-    if at != end {
-        wrong.push(no(
-            "zip_invalid",
-            "",
-            "the central directory holds more than its files",
-        ));
-    }
-    let mut total = 0u64;
-    let mut seen: HashMap<String, String> = HashMap::new();
-    for e in &entries {
-        let path = e.name.strip_suffix('/').unwrap_or(&e.name);
-        if let Some(why) = path_problem(path) {
-            wrong.push(no("path_invalid", &e.name, why));
-        }
-        if let Some(other) = seen.insert(path.to_lowercase(), e.name.clone()) {
-            wrong.push(no(
-                "duplicate",
-                &e.name,
-                format!("the same file as {other} on a system that ignores the case"),
-            ));
-        }
-        total += e.size;
-        if e.dir && (e.size > 0 || e.packed > 0) {
-            wrong.push(no("zip_invalid", &e.name, "a folder with a content"));
-        }
-        if e.size > limits.file_bytes {
-            wrong.push(no(
-                "too_large",
-                &e.name,
-                format!(
-                    "{} bytes once unpacked, {} at most",
-                    e.size, limits.file_bytes
-                ),
-            ));
-        }
-        if e.size > 1 << 20 && e.size / e.packed.max(1) > limits.ratio {
-            wrong.push(no(
-                "bomb",
-                &e.name,
-                format!("{} bytes that unpack to {}", e.packed, e.size),
-            ));
-        }
-    }
-    // A file is never also a folder of another one.
-    for e in &entries {
-        let path = e.name.strip_suffix('/').unwrap_or(&e.name).to_lowercase();
-        for (i, _) in path.match_indices('/') {
-            if seen.get(&path[..i]).is_some_and(|f| !f.ends_with('/')) {
-                wrong.push(no(
-                    "duplicate",
-                    &e.name,
-                    format!("{} is a file and a folder", &path[..i]),
-                ));
+/// Reads the archive `r` once, from its first byte to its last, and hands its files one at a time (never two in memory);
+/// or every reason to refuse it. What was handed before a refusal is not to be used.
+pub fn read(
+    mut r: impl BufRead,
+    limits: &Limits,
+    mut each: impl FnMut(&str, Vec<u8>),
+) -> std::result::Result<(), Vec<Refusal>> {
+    let (mut wrong, mut entries, mut names) = (Vec::new(), Vec::new(), Names::default());
+    let (mut at, mut total) = (0u64, 0u64);
+    let mut head = [0u8; HEAD];
+    loop {
+        let next = fill(&mut r, &mut head[..4]).and_then(|()| {
+            if &head[..4] != LOCAL {
+                return Ok(None);
+            }
+            if entries.len() == limits.files {
+                let m = format!("{} at most", limits.files);
+                return Err(no("too_many_files", "", m));
+            }
+            let e = header(&mut r, &mut head, at)?;
+            if let Some(why) = path_problem(&e.name) {
+                wrong.push(no("path_invalid", &e.name, why));
+            }
+            if let Some(why) = names.take(&e.name) {
+                wrong.push(no("duplicate", &e.name, why));
+            }
+            total += u64::from(e.size);
+            content(&mut r, limits, &e, total).map(|data| Some((e, data)))
+        });
+        match next {
+            Ok(Some((e, data))) => {
+                each(&e.name, data);
+                at += (HEAD + e.name.len()) as u64 + u64::from(e.packed);
+                entries.push(e);
+            }
+            Ok(None) => break,
+            // The place of the next file is lost.
+            Err(e) => {
+                wrong.push(e);
+                return Err(wrong);
             }
         }
     }
-    if total > limits.total_bytes {
-        wrong.push(no(
-            "bomb",
-            "",
-            format!(
-                "{total} bytes once unpacked, {} at most",
-                limits.total_bytes
-            ),
-        ));
-    }
-    if !wrong.is_empty() {
-        return Err(wrong);
-    }
-    let mut files = Files::new();
-    let mut spans = Vec::new();
-    for e in &entries {
-        match content(b, start, e, &mut spans) {
-            Ok(Some(data)) => {
-                files.insert(e.name.clone(), data);
-            }
-            Ok(None) => {}
-            Err(r) => wrong.push(r),
-        }
-    }
-    // Two files on the same bytes: how a small archive says it holds a lot.
-    spans.sort_unstable();
-    for w in spans.windows(2) {
-        if w[0].1 > w[1].0 {
-            wrong.push(no(
-                "bomb",
-                "",
-                "two files share the same bytes of the archive",
-            ));
-            break;
-        }
+    let end = tail(&entries, at as u32);
+    let mut said = head[..4].to_vec();
+    let read = r.take(end.len() as u64).read_to_end(&mut said);
+    if entries.is_empty() || at > u32::MAX.into() || read.is_err() || said != end {
+        wrong.push(no("zip_invalid", "", "it does not end as an export does: cut, made or changed by another program, or holding more than its files"));
     }
     if wrong.is_empty() {
-        Ok(files)
+        Ok(())
     } else {
         Err(wrong)
     }
 }
 
-/// The content of an entry, its local header compared to the central one; `None` for a folder.
+/// The header whose signature was just read in `head`, `at` bytes from the start.
+fn header(
+    r: &mut impl Read,
+    head: &mut [u8; HEAD],
+    at: u64,
+) -> std::result::Result<Entry, Refusal> {
+    fill(r, &mut head[4..])?;
+    let short = |i: usize| u16::from_le_bytes([head[i], head[i + 1]]);
+    let long = |i: usize| u32::from(short(i)) | u32::from(short(i + 2)) << 16;
+    let mut name = vec![0; short(26).into()];
+    fill(r, &mut name)?;
+    let e = Entry {
+        name: String::from_utf8(name).map_err(|e| {
+            let shown = String::from_utf8_lossy(e.as_bytes()).into_owned();
+            no("path_invalid", &shown, "not UTF-8")
+        })?,
+        method: short(8),
+        crc: long(14),
+        packed: long(18),
+        size: long(22),
+        at: at as u32,
+    };
+    if !matches!(e.method, 0 | 8) || e.local()[..HEAD] != head[..] {
+        return Err(no(
+            "zip_invalid",
+            &e.name,
+            "not written as an export writes it: another program made or changed this archive",
+        ));
+    }
+    Ok(e)
+}
+
+/// The content of `e`, `total` bytes being unpacked with it. The bounds are judged before a byte is.
 fn content(
-    b: &[u8],
-    limit: usize,
+    r: &mut impl BufRead,
+    limits: &Limits,
     e: &Entry,
-    spans: &mut Vec<(usize, usize)>,
-) -> std::result::Result<Option<Vec<u8>>, Refusal> {
+    total: u64,
+) -> std::result::Result<Vec<u8>, Refusal> {
     let bad = |m: &str| no("zip_invalid", &e.name, m);
-    let head = b
-        .get(e.at..limit)
-        .filter(|h| u32_at(h, 0) == Some(LOCAL) && h.len() >= 30)
-        .ok_or_else(|| bad("its header is not where the directory says"))?;
-    let (n, extra) = (u16_at(head, 26).unwrap_or(0), u16_at(head, 28).unwrap_or(0));
-    if head.get(30..30 + n) != Some(e.name.as_bytes()) {
-        return Err(bad("its header gives it another name"));
+    let (packed, size) = (u64::from(e.packed), u64::from(e.size));
+    if size > limits.file_bytes {
+        let m = format!("{size} bytes once unpacked, {} at most", limits.file_bytes);
+        return Err(no("too_large", &e.name, m));
     }
-    let same = u16_at(head, 8) == Some(e.method)
-        && u16_at(head, 6).map(|f| f & 1) == Some(0)
-        // The sizes come after the file when bit 3 is set: only the directory is read then.
-        && (e.flags & 8 != 0
-            || (u32_at(head, 18) == Some(e.packed as u32)
-                && u32_at(head, 22) == Some(e.size as u32)
-                && u32_at(head, 14) == Some(e.crc)));
-    if !same {
-        return Err(bad("its header and the directory do not say the same"));
-    }
-    let from = 30 + n + extra;
-    let packed = head
-        .get(from..from + e.packed as usize)
-        .ok_or_else(|| bad("cut"))?;
-    spans.push((e.at, e.at + from + packed.len()));
-    if e.dir {
-        return Ok(None);
+    let grows = |size: u64, packed: u64| size / packed.max(1) > limits.ratio;
+    let read = u64::from(e.at) + packed;
+    if total > limits.total_bytes
+        || (size > 1 << 20 && grows(size, packed))
+        || (total > 64 << 20 && grows(total, read))
+    {
+        let m = format!("{packed} bytes that unpack to {size}, {total} in all so far");
+        return Err(no("bomb", &e.name, m));
     }
     let mut data = Vec::new();
-    if e.method == 0 {
-        data.extend_from_slice(packed);
+    let mut body = r.take(packed);
+    // One byte more than said is enough to know the size lies.
+    let done = if e.method == 0 {
+        (&mut body).take(size + 1).read_to_end(&mut data)
     } else {
-        // One byte more than said is enough to know the size lies.
-        DeflateDecoder::new(packed)
-            .take(e.size + 1)
+        DeflateDecoder::new(&mut body)
+            .take(size + 1)
             .read_to_end(&mut data)
-            .map_err(|_| bad("its content does not unpack"))?;
-    }
-    if data.len() as u64 != e.size {
+    };
+    done.map_err(|_| bad("its content does not unpack"))?;
+    if data.len() as u64 != size || body.limit() != 0 {
         return Err(no("bomb", &e.name, "its content is not the size it says"));
     }
     if crc(&data) != e.crc {
         return Err(bad("its content is not the one packed (checksum)"));
     }
-    Ok(Some(data))
+    Ok(data)
 }

@@ -223,13 +223,20 @@ Never edit `.build/` by hand: change `project.gripforge` and generate again.
 
 ```sh
 gripforge-build export my-game --sdk <folder of an SDK>     # my-game/.build/export/<id>-<version>-web.zip
-gripforge-build export --check my-game.zip                  # is it an export, whole, and only that?
+gripforge-build export --check my-game.zip                  # is this archive whole? (--sdk <dir>: and its page, player and kits, that SDK's?)
 ```
 
 Nothing is compiled: the archive takes the kits, the page and the web player (WebGPU and WebGL2) already built in the
 SDK, and adds `game/game.json` with the files the game's data name. Unpacked, the folder plays at any address of a plain
 file server, from `web/index.html`. Options: `--out`, `--folder` (the unpacked folder too), `--version`, `--commit`,
-`--lenient` (a missing file is a warning), `--json`.
+`--lenient` (a missing file is a warning), `--shared-memory`, `--json`.
+
+The builds for a memory shared between threads stay out (about 21 MB unpacked): the game runs on one thread. With
+`--shared-memory` they come too, and serve only a page served isolated (`Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Embedder-Policy: require-corp`): the physics then runs in its own thread. **Serve the files compressed**
+(gzip or brotli for `.wasm`, `.mjs`, `.json`): the download is about four times smaller.
+
+The options of `dev.builder` (`lights`, `cameras`, `lookAhead`) go with the game: its scenes are posed as while it was made.
 
 | In the archive | What it is |
 |---|---|
@@ -241,9 +248,15 @@ file server, from `web/index.html`. Options: `--out`, `--folder` (the unpacked f
 A game with its own Rust (`sources`) needs its compiled module: `--game-module <dir>` (default `.build/dev/web` of the
 project), refused when it was compiled from other sources. Only the target `web` exists today.
 
-`--check` refuses a content that differs from the manifest, a path out of the folder, a link, two names that are one on
-another system, a compression bomb, an unexpected or disguised kind of file, a program, a development kit. It says the
-archive is whole, not who made it. Exit code: 0 done or accepted, 1 refused, 2 a wrong command line.
+`--check` is a check of **integrity**: an archive cut or damaged, a file missing, added or changed against the manifest, a
+path out of the folder, two names that are one on another system, a compression bomb, an unexpected kind of file, a
+development kit. The archive must be laid out exactly as an export writes it: packed again by another program, it is
+refused. With `--sdk <dir>`, every file of the page, of the player and of the kits is compared with that SDK's, and the ones
+that differ are named (`sdk_differs`; `sdk_other`: made with another SDK). Its files are read one at a time (256 MiB at most each).
+
+**It does not say who made the archive, and is not enough to publish it.** The answer says so too (`"proves": "integrity"`).
+To publish a game, export it yourself from its project; never publish an archive someone sent. Exit code: 0 done or accepted, 1
+refused, 2 a wrong command line.
 
 ## Errors
 

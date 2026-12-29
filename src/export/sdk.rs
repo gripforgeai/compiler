@@ -25,6 +25,8 @@ pub(crate) struct Sdk {
     pub player: PathBuf,
     /// export/base.json.
     pub base: Json,
+    /// The builds for a shared memory are taken too (`--shared-memory`).
+    pub shared: bool,
 }
 
 fn json_of(file: &Path, schema: Option<&str>) -> Result<Json, Vec<Json>> {
@@ -60,6 +62,7 @@ impl Sdk {
             modules,
             player,
             root: root.to_path_buf(),
+            shared: false,
         };
         // An export plays wherever WebGPU is missing: never without WebGL2.
         let backends = json_of(&sdk.player.join("renderer-manifest.json"), None)?;

@@ -155,6 +155,7 @@ dependencies = [
  "flate2",
  "gripforge-scene-format",
  "gripforge-sources-digest",
+ "icu_normalizer",
  "serde_json",
  "sha2",
  "ureq",
