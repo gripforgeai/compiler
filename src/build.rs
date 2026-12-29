@@ -192,6 +192,14 @@ pub fn build(o: &BuildOptions) -> BuildResult {
         r.issues.push(i);
         return r;
     }
+    let crate_dir = crate_dir(&out, o.dev);
+    if let Some(f) = crate::crate_gen::foreign(&crate_dir) {
+        r.ok = false;
+        r.issues.push(json!({ "level": "error", "code": "crate_file_foreign", "file": f.to_string_lossy(),
+            "message": format!("{} is in the folder of the generated crate, and no build writes it: cargo could compile or run it", f.display()),
+            "fix": format!("remove {} (all of it is generated again)", crate_dir.display()) }));
+        return r;
+    }
     // The asset HUD the project brings itself (its build of webui/, its carried copy): the folder of the slot, as
     // module-kits' build of a project and dev.builder do (crate::hud).
     if !o.dev {
@@ -212,9 +220,8 @@ pub fn build(o: &BuildOptions) -> BuildResult {
             // The development mode plays project.gripforge itself (dev.builder poses the scenes): no game.json, only
             // the crate of the game's code, in `<out>/dev/game` (the CLI compiles it: docs/sources.md).
             let sdk = sdk_of(o.sdk.as_deref(), o.sdk_rev.as_deref());
-            let dev_dir = out.join("dev/game");
             let files = write_crate(
-                &dev_dir,
+                &crate_dir,
                 project["id"].as_str().unwrap_or("game"),
                 project["version"].as_str().unwrap_or("0.1.0"),
                 &sdk,
@@ -227,7 +234,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
                 },
             )?;
             r.artifacts
-                .insert("crate".into(), json!(dev_dir.to_string_lossy()));
+                .insert("crate".into(), json!(crate_dir.to_string_lossy()));
             r.artifacts.insert("files".into(), json!(files));
             if let Some(c) = &code {
                 r.artifacts
@@ -258,7 +265,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
         let id = project["id"].as_str().unwrap_or("game");
         let version = project["version"].as_str().unwrap_or("0.1.0");
         let files = write_crate(
-            &out.join("game"),
+            &crate_dir,
             id,
             version,
             &sdk,
@@ -271,7 +278,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
             },
         )?;
         r.artifacts
-            .insert("crate".into(), json!(out.join("game").to_string_lossy()));
+            .insert("crate".into(), json!(crate_dir.to_string_lossy()));
         r.artifacts.insert("files".into(), json!(files));
         if let Some(c) = &code {
             r.artifacts.insert(
@@ -308,6 +315,11 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     let report = crate::report::report(&r);
     let _ = std::fs::write(out.join("build.json"), format!("{}\n", pretty(&report)));
     r
+}
+
+/// The crate a build writes in `out`: of the game, or of its code alone for the development mode (`--dev`).
+pub fn crate_dir(out: &Path, dev: bool) -> PathBuf {
+    out.join(if dev { "dev/game" } else { "game" })
 }
 
 /// `gripforge-build --resolve`: the project read as a build reads it (its included files, its scene files, the kits'
@@ -349,8 +361,8 @@ fn written_out(o: &BuildOptions, reach: &Reach, out: &Path) -> Option<BuildError
         }
         _ => reach.clone(),
     };
-    // Never written by a build: what cargo and the CLI leave there, and the interfaces (read by crate::hud).
-    let first = reach.first_out(out, &["target", "web", "native", "hud", "node_modules"])?;
+    // The interfaces alone are never written there by a build: crate::hud checks them where it reads them.
+    let first = reach.first_out(out, &["hud"])?;
     let at = first.strip_prefix(&dir).unwrap_or(&first);
     let at = at.to_string_lossy().replace('\\', "/");
     Some(refused(None, &at, &at, "leaves the folder of the project"))

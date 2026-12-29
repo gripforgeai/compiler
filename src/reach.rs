@@ -93,36 +93,40 @@ impl Reach {
         }
     }
 
-    /// The first file or folder under `top` that a link takes out of reach (`top` itself too), the folders named in
-    /// `skip` left out. A folder is read once, whatever the links that lead to it.
+    /// The first file or folder under `top` that a link takes out of reach (`top` itself too), the folders of `skip`
+    /// (paths under `top`, each at its exact place) left out. A folder is read once, whatever the links that lead to it.
     pub fn first_out(&self, top: &Path, skip: &[&str]) -> Option<PathBuf> {
-        fn walk(
-            r: &Reach,
-            p: &Path,
-            skip: &[&str],
-            seen: &mut BTreeSet<PathBuf>,
-        ) -> Option<PathBuf> {
-            let real = match r.at(p) {
-                Err(_) => return Some(p.to_path_buf()),
-                Ok(None) => return None,
-                Ok(Some(real)) => real,
-            };
-            if !real.is_dir() || !seen.insert(real) {
-                return None;
+        let skip: Vec<PathBuf> = skip.iter().map(|s| top.join(s)).collect();
+        let mut seen = BTreeSet::new();
+        // A link is resolved; what is plainly in a folder already accepted is in reach.
+        let mut left = vec![(top.to_path_buf(), true)];
+        while let Some((p, link)) = left.pop() {
+            if link {
+                match self.at(&p) {
+                    Err(_) => return Some(p),
+                    Ok(None) => continue,
+                    Ok(Some(real)) => {
+                        if !real.is_dir() || !seen.insert(real) {
+                            continue;
+                        }
+                    }
+                }
             }
-            let mut inside: Vec<PathBuf> = std::fs::read_dir(p)
-                .map(|d| d.flatten().map(|e| e.path()).collect())
-                .unwrap_or_default();
-            inside.sort();
-            inside
-                .iter()
-                .filter(|q| {
-                    !q.file_name()
-                        .is_some_and(|n| skip.iter().any(|s| n.to_string_lossy() == *s))
-                })
-                .find_map(|q| walk(r, q, skip, seen))
+            let mut inside: Vec<_> = std::fs::read_dir(&p)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect();
+            inside.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
+            for e in inside {
+                let (q, kind) = (e.path(), e.file_type());
+                let link = !kind.as_ref().is_ok_and(|k| k.is_dir() || k.is_file());
+                if (link || kind.is_ok_and(|k| k.is_dir())) && !skip.contains(&q) {
+                    left.push((q, link));
+                }
+            }
         }
-        walk(self, top, skip, &mut BTreeSet::new())
+        None
     }
 }
 
@@ -170,22 +174,25 @@ pub(crate) fn normalize(p: &Path) -> PathBuf {
     out
 }
 
-/// Where `file` really is: its links resolved, up to the last folder that is there when it is not. `None`: a link on the
-/// way leads to nothing, so nobody can say where the file would be.
+/// Where `file` really is, read as the system does: one name after the other, each link followed before the `..` that
+/// comes after it (`link/../x` is beside what the link names, not beside the link). What is not there is taken as
+/// written. `None`: a link on the way leads to nothing, so nobody can say where the file would be.
 fn real(file: &Path) -> Option<PathBuf> {
-    let mut at = normalize(file);
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(mut r) = at.canonicalize() {
-            r.extend(rest.iter().rev());
-            return Some(r);
+    let mut at = PathBuf::new();
+    for c in absolute(file).components() {
+        match c {
+            Component::CurDir => continue,
+            Component::ParentDir => {
+                at.pop();
+                continue;
+            }
+            c => at.push(c.as_os_str()),
         }
         if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
-            return None;
+            at = at.canonicalize().ok()?;
         }
-        rest.push(at.file_name()?.to_os_string());
-        at.pop();
     }
+    Some(at)
 }
 
 #[cfg(test)]
@@ -218,6 +225,26 @@ mod tests {
         ] {
             assert!(shape_error(bad).is_some(), "{bad:?}");
         }
+    }
+
+    /// `link/../x` is beside what the link names, as the system reads it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_followed_before_the_climb_after_it() {
+        let d = std::env::temp_dir().join(format!("gfc-real-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("game/a/b")).unwrap();
+        std::fs::write(d.join("secret"), "").unwrap();
+        std::fs::write(d.join("game/a/near"), "").unwrap();
+        let link =
+            |to: &str, at: &str| std::os::unix::fs::symlink(to, d.join("game").join(at)).unwrap();
+        link(".", "up");
+        link("a/b", "deep");
+        let r = Reach::project(&d.join("game"));
+        assert!(r.declared("up/../secret").is_err());
+        assert!(r.declared("deep/../near").unwrap().is_some());
+        assert_eq!(r.declared("not/there/../x"), Ok(None));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

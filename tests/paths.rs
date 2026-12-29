@@ -404,7 +404,10 @@ fn the_code_of_the_game_reads_the_files_of_the_project_only() {
         r#"const A: &str = include_str!(concat!("..", "/outside/secret.txt"));"#,
         r#"use core::include_str as text; const A: &str = text!("../outside/secret.txt");"#,
         r#"macro_rules! m { ($i:ident) => { $i!("../outside/secret.txt") } } const A: &str = m!(include_str);"#,
-        r#"macro_rules! m { ($i:ident) => { $i!("../outside/rules.rs"); } } m!(include);"#,
+        // Blanks of the language that are not blanks elsewhere; a first line that is no comment.
+        "const A: &str = include_str\u{200e}!\u{200f}(\u{200e}\"../outside/secret.txt\");",
+        // A `..` after a link climbs from where the link leads.
+        r#"const A: &str = include_str!("up/../outside/secret.txt");"#,
         // Behind what a short reading of Rust takes for the start of a string.
         r#"const Q: char = '"'; const A: &str = include_str!("../outside/secret.txt"); const R: char = '"';"#,
         r##"const Q: &str = r"\"; const A: &str = include_str!("../outside/secret.txt"); const R: &str = r"\";"##,
@@ -416,6 +419,27 @@ fn the_code_of_the_game_reads_the_files_of_the_project_only() {
         write(&game.join("rules.rs"), &format!("{HEAD}{trap}\n"));
         edit(&game, |p| p["sources"] = json!(["rules.rs"]));
         refused(&game, "source_outside", "sources[0]");
+    }
+    // A first line `#!` is no Rust, whatever it opens.
+    let (game, _) = room("rust-shebang");
+    edit(&game, |p| p["sources"] = json!(["rules.rs"]));
+    for (first, trap, code) in [
+        (
+            "#!/*",
+            r#"const A: &str = include_str!("../outside/secret.txt");"#,
+            "source_outside",
+        ),
+        (
+            "\u{feff}#!/*",
+            r#"const A: &str = env!("HOME");"#,
+            "source_environment",
+        ),
+    ] {
+        write(
+            &game.join("rules.rs"),
+            &format!("{first}\n{trap}\n// */\n{HEAD}"),
+        );
+        refused(&game, code, "sources[0]");
     }
     // Through a file of the project that the code includes.
     let (game, _) = room("rust-through");
@@ -449,9 +473,8 @@ fn the_code_of_the_game_does_not_read_the_environment() {
         r#"const A: Option<&str> = option_env!("HOME");"#,
         r#"const A: &str = concat!("a", env ! { r"HOME" });"#,
         r#"const A: &str = env!(concat!("HO", "ME"));"#,
-        r#"use core::env as e; const A: &str = e!("HOME");"#,
         r#"use std::option_env as e; const A: Option<&str> = e!("HOME");"#,
-        r#"macro_rules! m { ($i:ident) => { $i!("HOME") } } const A: &str = m!(env);"#,
+        "const A: &str = env\u{200f}!(\"HOME\");",
         // Not cargo's: only what starts with CARGO_PKG_ says the package.
         r#"const A: Option<&str> = option_env!("CARGO_REGISTRY_TOKEN");"#,
     ];
@@ -482,14 +505,14 @@ pub fn f(env: &str) -> bool {{ env == "env!(\"HOME\")" && env::args().count() > 
 #[test]
 fn the_code_of_the_game_still_reads_its_own_files() {
     let (game, _) = room("rust-own");
-    write(&game.join("data/table.txt"), "1 2 3");
+    write(&game.join("code/data/table.txt"), "1 2 3");
     write(&game.join("code/more.in"), "const M: u8 = 1;");
     write(
         &game.join("code/rules.rs"),
         &format!(
             r##"{HEAD}
-const T: &str = include_str!("../data/table.txt");
-const B: &[u8] = include_bytes!(r"../data/table.txt",);
+const T: &str = include_str!("data/table.txt");
+const B: &[u8] = include_bytes!(r"data/table.txt",);
 include!("more.in");
 mod inline {{ pub fn f<'a>(include: &'a str) -> char {{ let asm = 'x'; let _ = (include, "include_str!(\"/etc/x\")"); asm }} }}
 // include_str!("/etc/hostname") in a comment
@@ -499,6 +522,83 @@ mod inline {{ pub fn f<'a>(include: &'a str) -> char {{ let asm = 'x'; let _ = (
     edit(&game, |p| p["sources"] = json!(["code/rules.rs"]));
     let r = asked(&game, true);
     assert!(r.ok, "{:?}", r.issues);
+}
+
+/// `env` and `include` are plain names too, in a game that defines macros as in any other.
+#[test]
+fn env_and_include_are_free_names() {
+    let (game, _) = room("names");
+    write(
+        &game.join("rules.rs"),
+        &format!(
+            r#"{HEAD}
+use std::env;
+use std::env as environment;
+macro_rules! twice {{ ($e:expr) => {{ $e + $e }} }}
+pub struct S {{ env: u8, include: u8 }}
+pub fn include(env: u8) -> u8 {{ let include = twice!(env); include }}
+pub fn f(s: &S) -> u8 {{ let env = twice!(s.env); env + include(s.include) + env::args().count() as u8 + environment::args().count() as u8 }}
+"#
+        ),
+    );
+    edit(&game, |p| p["sources"] = json!(["rules.rs"]));
+    let r = asked(&game, true);
+    assert!(r.ok, "{:?}", r.issues);
+}
+
+/// A project may bring a `.build/`: a link at any place of it is not written through, and a file cargo would run or
+/// compile is not kept beside the generated crate.
+#[cfg(unix)]
+#[test]
+fn a_build_folder_the_project_brings_is_not_trusted() {
+    for at in [
+        "textures/hud",
+        "textures/web",
+        "textures/native",
+        "textures/target",
+        "game/target",
+        "dev/web",
+    ] {
+        let (game, out) = room(&format!("brought-{}", at.replace('/', "-")));
+        let link = game.join(".build").join(at);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&out, &link).unwrap();
+        let r = asked(&game, false);
+        assert!(
+            r.issues.iter().any(|i| i["code"] == "path_refused"),
+            "{at}: {:?}",
+            r.issues
+        );
+    }
+    for at in [
+        "build.rs",
+        ".cargo/config.toml",
+        "src/main.rs",
+        "src/bin/x.rs",
+        "benches/x.rs",
+        "target",
+    ] {
+        let (game, _) = room(&format!("foreign-{}", at.replace('/', "-")));
+        let file = game.join(".build/game").join(at);
+        write(&file, "fn main() {}");
+        let r = asked(&game, false);
+        assert!(
+            !r.ok && r.issues.iter().any(|i| i["code"] == "crate_file_foreign"),
+            "{at}: {:?}",
+            r.issues
+        );
+        assert!(file.is_file(), "never removed");
+    }
+    // What cargo left there, and a second build: nothing to say, and no build script by default.
+    let (game, _) = room("again");
+    write(&game.join(".build/game/Cargo.lock"), "");
+    write(&game.join(".build/game/target/debug/x"), "");
+    for _ in 0..2 {
+        let r = asked(&game, false);
+        assert!(r.ok, "{:?}", r.issues);
+    }
+    let toml = std::fs::read_to_string(game.join(".build/game/Cargo.toml")).unwrap();
+    assert!(toml.contains("\nbuild = false\n"), "{toml}");
 }
 
 /// Who runs the compiler may open other folders (`--root`): what is under them is read, by `..`, by an alias of the

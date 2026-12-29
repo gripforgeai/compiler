@@ -6,6 +6,12 @@ name = "gripforge-game-dev-builder-room"
 version = "0.1.0"
 edition = "2021"
 publish = false
+# What is written here is all there is to compile: no build script, no other target found by its place.
+build = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
 
 [lib]
 name = "gfkit_game_main"
