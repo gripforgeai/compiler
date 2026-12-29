@@ -8,6 +8,7 @@ pub mod access;
 pub mod build;
 pub mod cli;
 pub mod columns;
+pub mod compiled;
 pub mod core;
 pub mod crate_gen;
 pub mod export;

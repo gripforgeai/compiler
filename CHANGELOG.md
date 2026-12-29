@@ -63,22 +63,29 @@
     said by a warning (`solid_not_posed`, never promoted), where `rotation_dropped` was promoted. The kits repository
     raises its pin (twin PR).
 
-- **A project reads its own folder only** (`src/reach.rs`, the one check of every path a project gives; `src/rust_reads.rs`
-  for its Rust). An include, a scene file, a root alias, a link, a kit the project brings, the id of an asset HUD or an
-  `include_str!` that leads out of the project is refused (`path_refused`, `source_outside` for the code) before
-  it is read, without a word of the file. A `.build/` with links to elsewhere is not written through, a GLB behind
-  such a link is not sent by `--compress-textures`.
+- **The files a project names stay in its folder** (`src/reach.rs`, the one check of a path a project gives). An include,
+  a scene file, a root alias, a kit the project brings or the id of an asset HUD that leads out of it, by `..`, an absolute
+  path or a link, is refused (`path_refused`) before it is read, without a word of the file. A link is followed before the
+  `..` after it, as the system does. A `.build/` with links to elsewhere is not written through, a GLB behind such a link
+  is not sent by `--compress-textures`.
   - **What changes for a caller**: a project that includes a file above its folder (`../`, `#tests/…`: the demos of a
     repository) needs the new option `--root <dir>` (repeatable), given by who runs the compiler.
-  - The Rust of `sources` is read as the language writes it: a `'"'` or a raw string no longer hides what follows.
+
+- **What rustc read is checked after the compilation**: `gripforge-build check-compiled` (`src/compiled.rs`) reads the
+  lists rustc writes beside each crate (`.d`) and refuses the compiled game when a file out of the project, the kits and
+  the dependencies is in one, or a variable of the machine (`env!`). This is the barrier for the Rust of a project. It does
+  not see what a build script or a procedural macro reads by itself: a kit the project brings is code, said by a warning,
+  an error with `--kits-path`. It is run by who runs cargo: a build alone does not prove what will be compiled.
+  - Before the compilation, the build still says what it can read in `sources` (`include!`, `include_str!`, `env!`, the
+    assembler: `source_outside`, `source_environment`): a help to who writes the game, that a macro can get around. It
+    splits the Rust with the lexer of rustc itself (`ra-ap-rustc_lexer`, the version of rustc 1.99.0). `env` and `include`
+    stay free as names; a path of `include_str!` does not climb with `..`.
+  - The generated crate has no build script (`build = false`) nor any target found by its place; a file in its folder that
+    neither a build nor cargo writes there is refused (`crate_file_foreign`), never removed.
 
 - **A key written twice in one object is refused** (`key_duplicate`; a warning with `--lenient`), in the project, a file it
   includes or a scene file: the last value won without a word. The validator of the format in the kits repository
   (`project-schema --validate`) already says it.
-
-- **The code of a game does not read the environment of the machine that compiles it** (`source_environment`): `env!` and
-  `option_env!` are refused in `sources`, but for `CARGO_PKG_...`. This program does not run cargo: who runs it gives it only
-  the variables it needs (README, "What a project may read").
 
 - **What a project names is written as a text, never as code** (`crates/scene-format/src/emit.rs`, the one place where an
   id, a name, a version or a path of a project becomes Rust or TOML). With `--lenient`, an id of project that is not

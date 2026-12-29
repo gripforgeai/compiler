@@ -147,6 +147,12 @@ name = "gripforge-game-{name}"
 version = {version}
 edition = "2021"
 publish = false
+# What is written here is all there is to compile: no build script, no other target found by its place.
+build = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
 
 [lib]
 name = "{LIBRARY}"
@@ -546,7 +552,40 @@ pub struct Code<'a> {
     pub dev: bool,
 }
 
-/// Writes the crate. The folder `src/init_scene` is emptied first: a scene removed from the project leaves no file.
+/// Every file this module may write in the crate, beside `src/init_scene/`.
+const WRITTEN: &[&str] = &[
+    "Cargo.toml",
+    "kit.api.json",
+    "module.json",
+    "rust-toolchain.toml",
+    "src/init_scene.rs",
+    "src/lib.rs",
+    "src/module.rs",
+    "src/sources_digest.rs",
+];
+
+/// The first thing in the folder of the crate that neither a build ([`WRITTEN`]) nor cargo (`Cargo.lock`, `target/`)
+/// puts there: a `build.rs`, a `.cargo/`, brought by the project. Said, never removed: `--out` may name a folder of
+/// the caller.
+pub fn foreign(dir: &Path) -> Option<PathBuf> {
+    let inside = |d: &Path| {
+        let mut all: Vec<PathBuf> = std::fs::read_dir(d)
+            .map(|r| r.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        all.sort();
+        all
+    };
+    let (src, scenes) = (dir.join("src"), dir.join("src/init_scene"));
+    let mut all = inside(dir);
+    all.extend(inside(&src));
+    all.into_iter().find(|p| {
+        let folder = *p == src || *p == scenes || *p == dir.join("target");
+        let file = *p == dir.join("Cargo.lock") || WRITTEN.iter().any(|w| *p == dir.join(w));
+        !(folder && p.is_dir() || file && p.is_file())
+    })
+}
+
+/// Writes the crate. What a former build wrote goes first: a scene removed from the project leaves no file.
 /// Answers the files written.
 pub fn write_crate(
     dir: &Path,
@@ -564,7 +603,9 @@ pub fn write_crate(
     } = code;
     std::fs::create_dir_all(dir)?;
     let _ = std::fs::remove_dir_all(dir.join("src/init_scene"));
-    let _ = std::fs::remove_file(dir.join("src/init_scene.rs"));
+    for f in WRITTEN {
+        let _ = std::fs::remove_file(dir.join(f));
+    }
     write(
         &dir.join("Cargo.toml"),
         &cargo_toml(project_id, version, sdk, &access_deps(dir, accessors)),
