@@ -11,7 +11,8 @@
 //!   NOTICES.md         licences and credits
 //!
 //! The same project and the same SDK give the same bytes. [`check`] reads such an archive back: is it whole?
-//! Desktop and server targets have their place in the format ([`LATER`]) and are refused here for now.
+//! For the server of a match, `server-linux-x86_64`, the archive holds the game alone ([`server`]). The desktop targets have
+//! their place in the format ([`LATER`]) and are refused here for now.
 
 mod assets;
 pub mod check;
@@ -19,6 +20,7 @@ pub mod cli;
 mod game;
 mod notices;
 mod sdk;
+pub mod server;
 mod twin;
 mod web;
 pub mod zip;
@@ -31,14 +33,13 @@ use std::path::{Path, PathBuf};
 
 pub const SCHEMA: &str = "gripforge.export/1";
 /// The targets this version writes.
-pub const TARGETS: &[&str] = &["web"];
-/// The targets the format names and no version writes yet: `bin/<target>/` and `server/` are theirs.
+pub const TARGETS: &[&str] = &["web", server::TARGET];
+/// The targets the format names and no version writes yet: `bin/<target>/` is theirs.
 pub const LATER: &[&str] = &[
     "linux-x86_64",
     "windows-x86_64",
     "macos-x86_64",
     "macos-arm64",
-    "server-linux-x86_64",
 ];
 /// The manifest of an archive.
 pub const MANIFEST: &str = "export.json";
@@ -137,25 +138,27 @@ fn slug(s: &str) -> String {
 /// Exports a project.
 pub fn export(o: &ExportOptions) -> ExportResult {
     let mut r = ExportResult::default();
-    let targets = if o.targets.is_empty() {
+    let mut targets = if o.targets.is_empty() {
         vec!["web".to_string()]
     } else {
         o.targets.clone()
     };
+    let mut met = std::collections::BTreeSet::new();
+    targets.retain(|t| met.insert(t.clone()));
     for t in &targets {
         if LATER.contains(&t.as_str()) {
             r.issues.push(issue(
                 "target_not_ready",
                 None,
                 format!("the target {t} has its place in {SCHEMA}, and this version does not write it yet"),
-                "export for web",
+                "export for web, or for server-linux-x86_64",
             ));
         } else if !TARGETS.contains(&t.as_str()) {
             r.issues.push(issue(
                 "target_unknown",
                 None,
                 format!("{t} is not a target of an export"),
-                "export for web",
+                "export for web, or for server-linux-x86_64",
             ));
         }
     }
@@ -171,60 +174,86 @@ pub fn export(o: &ExportOptions) -> ExportResult {
     if !r.issues.is_empty() {
         return r;
     }
+    // Every archive is made before the first one is written.
     let made = (|| {
-        let mut sdk = sdk::Sdk::open(&crate::project::absolute(&root))?;
+        let web = targets.iter().any(|t| t == "web");
+        let mut sdk = sdk::Sdk::open(&crate::project::absolute(&root), web)?;
         sdk.shared = o.shared_memory;
-        let game = game::read(o, &sdk)?;
-        r.issues.extend(game.warnings.iter().cloned());
-        r.left_out.clone_from(&game.left_out);
-        let files = web::assemble(&game, &sdk, o)?;
-        Ok::<_, Vec<Json>>((game, files))
+        let mut made = Vec::new();
+        for t in &targets {
+            let game = game::read(o, &sdk, t)?;
+            let files = match t.as_str() {
+                server::TARGET => server::assemble(&game, &sdk, o)?,
+                _ => web::assemble(&game, &sdk, o)?,
+            };
+            made.push((t.as_str(), game, files));
+        }
+        Ok::<_, Vec<Json>>(made)
     })();
-    let (game, files) = match made {
+    let made = match made {
         Ok(x) => x,
         Err(issues) => {
             r.issues.extend(issues);
             return r;
         }
     };
-    let out = crate::project::absolute(
-        &o.out
-            .clone()
-            .unwrap_or_else(|| game.dir.join(".build/export")),
-    );
+    for (t, game, _) in &made {
+        for w in &game.warnings {
+            if !r.issues.contains(w) {
+                r.issues.push(w.clone());
+            }
+        }
+        if *t == server::TARGET {
+            r.issues.push(server::told());
+        }
+        r.left_out.extend(game.left_out.iter().cloned());
+    }
+    r.left_out.sort();
+    r.left_out.dedup();
+    let dir = made[0].1.dir.clone();
+    let out = crate::project::absolute(&o.out.clone().unwrap_or_else(|| dir.join(".build/export")));
     // Its own `.build/` may be a link to elsewhere: never written through. A folder given by --out is the caller's.
-    if o.out.is_none() && crate::reach::Reach::project(&game.dir).at(&out).is_err() {
+    if o.out.is_none() && crate::reach::Reach::project(&dir).at(&out).is_err() {
         r.issues
             .push(assets::refused(&out, "it goes through a link".into()));
         return r;
     }
-    let name = format!("{}-{}-web.zip", slug(&game.id), slug(&game.version));
-    match write(&out, &name, &files, o.folder) {
-        Ok(a) => {
-            r.archives.push(a);
-            r.ok = true;
+    for (target, game, files) in &made {
+        let name = format!("{}-{}-{target}.zip", slug(&game.id), slug(&game.version));
+        match write(&out, &name, target, files, o.folder) {
+            Ok(a) => r.archives.push(a),
+            Err(e) => {
+                r.issues.push(issue(
+                    "write_failed",
+                    Some(&out),
+                    format!("the export cannot be written: {e}"),
+                    "check the folder given by --out, its rights and the free space",
+                ));
+                return r;
+            }
         }
-        Err(e) => r.issues.push(issue(
-            "write_failed",
-            Some(&out),
-            format!("the export cannot be written: {e}"),
-            "check the folder given by --out, its rights and the free space",
-        )),
     }
+    r.ok = true;
     r
 }
 
-fn write(out: &Path, name: &str, files: &Files, folder: bool) -> std::io::Result<Json> {
+fn write(
+    out: &Path,
+    name: &str,
+    target: &str,
+    files: &Files,
+    folder: bool,
+) -> std::io::Result<Json> {
     std::fs::create_dir_all(out)?;
     let bytes = zip::write(files)?;
     // Written beside then renamed: a stopped export never leaves half an archive under its name.
     let part = out.join(format!("{name}.part"));
     std::fs::write(&part, &bytes)?;
     std::fs::rename(&part, out.join(name))?;
-    let mut a = json!({ "target": "web", "file": out.join(name).to_string_lossy(), "bytes": bytes.len(),
+    let mut a = json!({ "target": target, "file": out.join(name).to_string_lossy(), "bytes": bytes.len(),
         "sha256": sha256(&bytes), "files": files.len(), "unpacked": files.values().map(|b| b.len() as u64).sum::<u64>() });
     if folder {
-        let dir = out.join("web");
+        let dir = out.join(target);
         // Only a folder an export wrote is replaced.
         if dir.exists() {
             if !dir.join(MANIFEST).is_file() {

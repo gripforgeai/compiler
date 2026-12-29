@@ -325,7 +325,22 @@ holds one (`private_in_export`). A tool that keeps notes in a project writes the
 game, and goes to its players.
 
 A game with its own Rust (`sources`) needs its compiled module: `--game-module <dir>` (default `.build/dev/web` of the
-project), refused when it was compiled from other sources. Only the target `web` exists today.
+project), refused when it was compiled from other sources.
+
+### For the server of a match
+
+```sh
+gripforge-build export my-game --sdk <folder of an SDK> --target web,server-linux-x86_64
+```
+
+`server-linux-x86_64` writes `<id>-<version>-server-linux-x86_64.zip`: the same game, for a machine that plays it without a
+window. It holds `export.json`, `game/game.json`, `game/present.json` (the
+file of each model) and the models and images of the project, at the paths the project gives them. The player and the kits are
+not in it: they are the ones of that machine, at the version of the SDK `export.json` names. No sound, no interface.
+Several targets are written together, or none is. A game with its own Rust has no server yet (`target_not_ready`).
+
+**Keep that archive private, and count on nothing hidden: the rules and the data of the server are in the players' archive too.**
+Nothing sorts them yet. Each export for a server says it (`server_rules_in_client`, a warning).
 
 `--check` is a check of **integrity**: an archive cut or damaged, a file missing, added or changed against the manifest, a
 path out of the folder, two names that are one on another system, a compression bomb, an unexpected kind of file, a
@@ -391,7 +406,7 @@ kept as written, never read, never an error.
 | `key_duplicate` | a key written twice in one object of the project, of a file it includes or of a scene file: the readers keep the last one without a word (a warning with `--lenient`) |
 | `file_not_json`, `project_missing` | the project or a file cannot be read, with the line and column |
 | `generator_missing`, `generator_failed` | the generator refuses the project |
-| `asset_missing`, `lfs_pointer`, `path_refused`, `hud_missing`, `hud_not_built`, `kit_version`, `game_main_missing`, `game_main_stale`, `game_main_unchecked`, `sdk_missing`, `sdk_incomplete`, `target_not_ready` | `export` only: what the archive cannot take, or the SDK does not have |
+| `asset_missing`, `lfs_pointer`, `path_refused`, `hud_missing`, `hud_not_built`, `kit_version`, `game_main_missing`, `game_main_stale`, `game_main_unchecked`, `sdk_missing`, `sdk_incomplete`, `target_not_ready`, `server_rules_in_client` (a warning) | `export` only: what the archive cannot take, or the SDK does not have |
 | `write_failed` | the output folder cannot be written |
 | `source_missing`, `source_outside`, `source_duplicate`, `source_not_rust`, `sources_invalid`, `source_name_invalid`, `source_unreadable`, `source_mod_undeclared` | a file of `sources` that cannot be a module of game.main ([the table](docs/sources.md#errors)) |
 | `sources_module_missing`, `sources_module_ambiguous` | no source declares the module of the game (`pub struct X;` + `impl KitModule for X`), or several |

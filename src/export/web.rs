@@ -32,7 +32,7 @@ const MIXER: &str = "core-audio-mixer.wasm";
 /// The model the player of the SDK gives to an archetype that names none of its own.
 const CAPSULE: &str = "capsule";
 
-fn text(v: &Json) -> Vec<u8> {
+pub(crate) fn text(v: &Json) -> Vec<u8> {
     format!("{}\n", pretty(v)).into_bytes()
 }
 

@@ -147,7 +147,12 @@ fn game(root: &Path, p: &Json) -> PathBuf {
 }
 
 fn run(root: &Path, dir: &Path, out: &str) -> ExportResult {
+    run_for(root, dir, out, &[])
+}
+
+fn run_for(root: &Path, dir: &Path, out: &str, targets: &[&str]) -> ExportResult {
     export(&ExportOptions {
+        targets: targets.iter().map(|t| t.to_string()).collect(),
         project: Some(dir.to_path_buf()),
         out: Some(root.join(out)),
         sdk: Some(root.join("sdk")),
@@ -276,6 +281,122 @@ fn an_export_holds_the_game_and_only_what_it_uses() {
         "web/kit-game.engine.mjs"
     );
     assert!(kits.get("boots").is_none());
+}
+
+const SERVER: &str = "server-linux-x86_64";
+
+#[test]
+fn an_export_for_a_server_holds_the_game_alone() {
+    let root = tmp("server");
+    sdk(&root);
+    let mut p = project();
+    p["data"]["sound"] = json!("sounds/wind.ogg");
+    let dir = game(&root, &p);
+    put(&dir, "sounds/wind.ogg", b"OggS");
+    // A server needs no page: an SDK without its web player serves too.
+    std::fs::remove_dir_all(root.join("sdk/player")).unwrap();
+    let r = run_for(&root, &dir, "a", &[SERVER]);
+    let first = archive(&r);
+    assert!(r.archives[0]["file"]
+        .as_str()
+        .unwrap()
+        .ends_with("small-1.2.0-server-linux-x86_64.zip"));
+    assert!(first == archive(&run_for(&root, &dir, "b", &[SERVER])));
+    let c = checked(&first);
+    assert!(c.ok, "{:#?}", c.issues);
+    let files = unzip(&first);
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        [
+            "NOTICES.md",
+            "export.json",
+            "game/game.json",
+            "game/models/tree.gfmesh.json",
+            "game/models/tree.glb",
+            "game/present.json"
+        ]
+    );
+    let m = json_in(&files, "export.json");
+    assert_eq!(
+        (&m["target"], &m["entry"], &m["sdk"]["version"]),
+        (&json!(SERVER), &json!("game/game.json"), &json!("9.9.9"))
+    );
+    assert_eq!(
+        json_in(&files, "game/present.json")["models"],
+        json!({ "models/tree.glb": "models/tree.glb" })
+    );
+    let g = json_in(&files, "game/game.json");
+    assert_eq!(
+        g["lock"]["order"].as_array().unwrap().last().unwrap(),
+        "scene.poser"
+    );
+    // Said each time, and it stops nothing: the players have these rules too.
+    let told: Vec<_> = r
+        .issues
+        .iter()
+        .filter(|i| i["code"] == "server_rules_in_client")
+        .collect();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["level"], "warning");
+}
+
+#[test]
+fn both_targets_at_once_or_none() {
+    let root = tmp("both");
+    sdk(&root);
+    let dir = game(&root, &project());
+    let r = run_for(&root, &dir, "a", &["web", SERVER, "web"]);
+    assert!(r.ok, "{:#?}", r.issues);
+    let targets: Vec<_> = r.archives.iter().map(|a| a["target"].clone()).collect();
+    assert_eq!(targets, ["web", SERVER]);
+    // The one for the players is the one an export for web alone writes.
+    assert!(archive(&r) == archive(&run(&root, &dir, "b")));
+    let web = run(&root, &dir, "c");
+    assert!(!web
+        .issues
+        .iter()
+        .any(|i| i["code"] == "server_rules_in_client"));
+    std::fs::remove_file(root.join("sdk/export/page/play.mjs")).unwrap();
+    let r = run_for(&root, &dir, "d", &[SERVER, "web"]);
+    assert!(!r.ok && r.archives.is_empty() && !root.join("d").exists());
+}
+
+#[test]
+fn a_server_archive_changed_after_the_export_is_refused() {
+    let root = tmp("server-changed");
+    sdk(&root);
+    let dir = game(&root, &project());
+    let good = unzip(&archive(&run_for(&root, &dir, "a", &[SERVER])));
+    let codes_of = |change: &dyn Fn(&mut Files)| -> Vec<String> {
+        let mut files = good.clone();
+        change(&mut files);
+        // Its manifest says the new files: only their place is judged.
+        let mut m = json_in(&files, "export.json");
+        files.remove("export.json");
+        let bytes: usize = files.values().map(Vec::len).sum();
+        m["size"] = json!({ "files": files.len(), "bytes": bytes });
+        m["files"] = files
+            .iter()
+            .map(|(p, b)| json!({ "path": p, "size": b.len(), "sha256": sha256(b) }))
+            .collect();
+        files.insert("export.json".into(), m.to_string().into_bytes());
+        let c = checked(&zip::write(&files).unwrap());
+        c.issues
+            .iter()
+            .map(|i| i["code"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(codes_of(&|_| {}).is_empty());
+    for path in ["web/index.html", "kits/a/web/a.wasm", "game/ui/a.mjs"] {
+        let add = |f: &mut Files| {
+            f.insert(path.into(), WASM.to_vec());
+        };
+        assert!(codes_of(&add).contains(&"type_refused".into()), "{path}");
+    }
+    let without = |f: &mut Files| {
+        f.remove("game/models/tree.glb");
+    };
+    assert_eq!(codes_of(&without), ["file_missing"]);
 }
 
 /// A project an editor worked on: the idea of its author, the plan, the chat, the drafts and the notes of a rule.
@@ -527,6 +648,8 @@ fn a_project_with_its_own_rust_needs_its_compiled_module() {
             .unwrap();
     put(&dir, "code/rules.rs", &source);
     assert_eq!(codes(&run(&root, &dir, "o")), ["game_main_missing"]);
+    let server = run_for(&root, &dir, "o", &[SERVER]);
+    assert_eq!(codes(&server), ["target_not_ready"]);
     let module = |digest: &[u8]| {
         put(&root, "built/game.wasm", compiled(digest));
         put_json(

@@ -2,7 +2,7 @@
 //! same lowering), without a development kit nor the debugger, its scenes posed by the generic poser of the SDK or by the
 //! game's own compiled code.
 
-use super::{assets, issue, sdk::Sdk, ExportOptions};
+use super::{assets, issue, sdk::Sdk, server, ExportOptions};
 use crate::core::{DEBUG_KIT, DEV_KITS, GAME_MODULE};
 use crate::project::{
     absolute, project_file, project_files_in, read_json, read_project_in, BuildError,
@@ -94,11 +94,20 @@ fn code(
     project: &Json,
     file: &Path,
     dir: &Path,
+    target: &str,
 ) -> Result<Option<Code>, Vec<Json>> {
     let mut said = Vec::new();
     let Some(found) = crate::sources::game_code(project, file, dir, &mut said)? else {
         return Ok(None);
     };
+    if target == server::TARGET {
+        return Err(vec![issue(
+            "target_not_ready",
+            Some(file),
+            "the project has its own Rust (sources), and this version takes it compiled for the web only: no server for this game yet".into(),
+            "export for web; for a server, write these rules in the data of the project",
+        )]);
+    }
     let folder = o
         .game_module
         .as_deref()
@@ -218,8 +227,8 @@ fn remove_kits(game: &mut Json, out: &[&str]) {
     }
 }
 
-/// Reads, checks and packs the project of `o`.
-pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
+/// Reads, checks and packs the project of `o` for `target`.
+pub(crate) fn read(o: &ExportOptions, sdk: &Sdk, target: &str) -> Result<Game, Vec<Json>> {
     let one = |BuildError(i)| vec![i];
     let file = project_file(o.project.as_deref()).map_err(one)?;
     let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -248,10 +257,16 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
     if !wrong.is_empty() {
         return Err(wrong);
     }
-    let code = code(o, &project, &file, &dir)?;
+    let code = code(o, &project, &file, &dir, target)?;
+    let serves = target == server::TARGET;
+    let host = if serves {
+        server::SERVER_TARGET
+    } else {
+        "bevy-web"
+    };
     let answer = crate::core::run(
         &json!({ "op": "pack", "project": project, "files": files, "kits": sdk.apis,
-        "lenient": o.lenient, "targets": ["bevy-web"] }),
+        "lenient": o.lenient, "targets": [host] }),
     );
     let mut issues = answer["issues"].as_array().cloned().unwrap_or_default();
     issues.append(&mut twice);
@@ -335,8 +350,13 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
         let locked = game
             .pointer(&format!("/lock/kits/{id}/version"))
             .and_then(Json::as_str);
-        match (sdk.version_of(id), locked) {
-            (None, _) => wrong.push(issue("kit_not_built", None, format!("the SDK has no built module of the kit {id} for the web"), "take the kit out of the project, or export with an SDK that has it")),
+        let has = if serves {
+            sdk.api_version(id)
+        } else {
+            sdk.version_of(id)
+        };
+        match (has, locked) {
+            (None, _) => wrong.push(issue("kit_not_built", None, format!("the SDK has no built module of the kit {id} for {target}"), "take the kit out of the project, or export with an SDK that has it")),
             (Some(has), Some(asked)) if has != asked => wrong.push(issue("kit_version", None, format!("the project asks {id} {asked}, the SDK has {has}"), "change the version in the project (installed), or export with the SDK of that version")),
             _ => {}
         }

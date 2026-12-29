@@ -11,7 +11,8 @@ use std::path::PathBuf;
 /// Said with every answer of the check.
 const NOTE: &str = "A check of integrity: it does not say who made the archive, and is not enough to publish it (to publish, export the project yourself)";
 
-pub const USAGE: &str = "usage: gripforge-build export [<project.gripforge | folder>] [--target web] [--out <dir>] [--sdk <dir>] [--version <x.y.z>] [--commit <sha>] [--game-module <dir>] [--shared-memory] [--folder] [--lenient] [--json]
+pub const USAGE: &str = "usage: gripforge-build export [<project.gripforge | folder>] [--target web,server-linux-x86_64] [--out <dir>] [--sdk <dir>] [--version <x.y.z>] [--commit <sha>] [--game-module <dir>] [--shared-memory] [--folder] [--lenient] [--json]
+         --target server-linux-x86_64: the game alone, for the machine that serves its matches; keep that archive private.
        gripforge-build export --check <file.zip> [--sdk <dir>] [--json]
          --check: is the archive whole (nothing cut, damaged, missing or added), and with --sdk, are its page, its player and its kits
          the ones of that SDK? It does not say who made it, and is not enough to publish it: to publish, export the project yourself.";

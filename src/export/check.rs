@@ -6,7 +6,7 @@
 
 use super::web::{PLACES, PLAY_SCHEMA};
 use super::zip::{self, Limits};
-use super::{sha256, twin, LATER, LFS, MANIFEST, SCHEMA, TARGETS, WEB_ENTRY};
+use super::{server, sha256, twin, LATER, LFS, MANIFEST, SCHEMA, TARGETS, WEB_ENTRY};
 use crate::core::{DEBUG_KIT, DEV_KITS};
 use gripforge_scene_format::private;
 use serde_json::{json, Value as Json};
@@ -17,7 +17,8 @@ use std::path::Path;
 /// The documents the check reads, kept while the other files go by, and the largest one read.
 const READ: &[&str] = &[
     MANIFEST,
-    "game/game.json",
+    server::ENTRY,
+    server::PRESENT,
     "kits/kit-modules.json",
     "web/play.json",
     twin::RENDERERS,
@@ -215,8 +216,41 @@ fn within(v: &Json, folder: &str) -> bool {
         })
 }
 
-/// The game and its kits: what the manifest says is what the game plays, and no tool of development is there.
+/// What only the archive for a server says: files a server reads, and nothing else; each model a file of the archive.
+fn served(seen: &Seen, out: &mut Issues) {
+    for path in seen.files.keys() {
+        if path != MANIFEST
+            && path != "NOTICES.md"
+            && !(within(&json!(path), "game/") && server::serves(path))
+        {
+            out.add(
+                "type_refused",
+                path,
+                "no server reads it: it has no place in this archive",
+            );
+        }
+    }
+    let Some(p) = json_file(server::PRESENT, seen, out) else {
+        return;
+    };
+    for (slot, file) in p["models"].as_object().into_iter().flatten() {
+        let there = file
+            .as_str()
+            .is_some_and(|f| seen.files.contains_key(&format!("game/{f}")));
+        if !there {
+            out.add(
+                "file_missing",
+                slot,
+                "a model of the game is not in the archive",
+            );
+        }
+    }
+}
+
+/// The game and its kits: what the manifest says is what the game plays, and no tool of development is there. The archive for
+/// a server has no page and no kit of its own.
 fn game(m: &Json, seen: &Seen, out: &mut Issues) {
+    let serves = m["target"] == server::TARGET;
     let ids = |v: Option<&Json>| -> BTreeSet<String> {
         v.and_then(Json::as_array)
             .into_iter()
@@ -224,13 +258,20 @@ fn game(m: &Json, seen: &Seen, out: &mut Issues) {
             .filter_map(|k| k.as_str().or_else(|| k["id"].as_str()).map(str::to_string))
             .collect()
     };
-    let (Some(game), Some(modules)) = (
-        json_file("game/game.json", seen, out),
-        json_file("kits/kit-modules.json", seen, out),
-    ) else {
+    let Some(game) = json_file(server::ENTRY, seen, out) else {
         return;
     };
-    if let Some(p) = json_file("web/play.json", seen, out) {
+    let modules = if serves {
+        Json::Null
+    } else {
+        match json_file("kits/kit-modules.json", seen, out) {
+            Some(m) => m,
+            None => return,
+        }
+    };
+    if serves {
+        served(seen, out);
+    } else if let Some(p) = json_file("web/play.json", seen, out) {
         let slots = |k: &str| {
             p[k].as_object()
                 .is_some_and(|o| o.values().all(|v| within(v, PLACES[1].1)))
@@ -287,7 +328,7 @@ fn game(m: &Json, seen: &Seen, out: &mut Issues) {
                 .flat_map(|o| o.keys().cloned()),
         );
     }
-    for id in lock.iter().filter(|k| !built.contains(*k)) {
+    for id in lock.iter().filter(|k| !serves && !built.contains(*k)) {
         out.add("kit_missing", id, "a kit of the game is not in the archive");
     }
     let said = ids(m.get("kits"));
@@ -390,8 +431,13 @@ pub fn check(b: impl BufRead, limits: &Limits, sdk: Option<&Path>) -> Checked {
         ),
         _ => out.add("manifest_invalid", MANIFEST, "its target is not known"),
     }
-    if m["entry"] != WEB_ENTRY || !seen.files.contains_key(WEB_ENTRY) {
-        out.add("entry_missing", WEB_ENTRY, "the page the export opens on");
+    let entry = if m["target"] == server::TARGET {
+        server::ENTRY
+    } else {
+        WEB_ENTRY
+    };
+    if m["entry"] != entry || !seen.files.contains_key(entry) {
+        out.add("entry_missing", entry, "what the export opens on");
     }
     listed(&m, &seen.files, &mut out);
     game(&m, &seen, &mut out);
