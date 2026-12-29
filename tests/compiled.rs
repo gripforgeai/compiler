@@ -5,7 +5,7 @@
 #![cfg(unix)]
 
 use gripforge_compiler::cli::main as cli;
-use gripforge_compiler::compiled::{check, dep_info, Checked, Options};
+use gripforge_compiler::compiled::{check, dep_info, unchecked, Checked, Options, RECEIPT};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -160,6 +160,32 @@ fn a_game_that_reads_its_own_files_is_accepted() {
     assert_eq!(run(&["--json"]), 0);
     assert_eq!(run(&["--target-dir", "/no/such/folder"]), 1);
     assert_eq!(run(&["--nope"]), 2);
+
+    // Each folder given has to prove the game: one that says nothing is not covered by another.
+    let own = game.join(".build/game/target");
+    let own = own.to_str().unwrap();
+    assert_eq!(run(&["--target-dir", own, "--target-dir", "/no/such"]), 1);
+
+    // The receipt of the module made of it: written when it is accepted, gone when the module or the game is refused.
+    let web = game.parent().unwrap().join("web");
+    let given = ["--module", web.to_str().unwrap()];
+    assert_eq!(run(&given), 1, "no module there");
+    write(&web.join("g.wasm"), "wasm");
+    let entry =
+        r#"{ "kits": { "game.main": { "wasm": "g.wasm", "shared": { "wasm": "g.wasm" } } } }"#;
+    write(&web.join("kit-modules.json"), entry);
+    assert!(unchecked(&web).is_some());
+    assert_eq!(run(&given), 0);
+    assert_eq!(unchecked(&web), None);
+    write(&web.join("g.wasm"), "other");
+    assert!(unchecked(&web).is_some(), "another module");
+    assert_eq!(run(&given), 0);
+    assert_eq!(
+        run(&[given[0], given[1], "--target-dir", "/no/such"]),
+        1,
+        "refused"
+    );
+    assert!(!web.join(RECEIPT).exists());
 
     // The code changed since: what is there was compiled from something else (a compilation that failed leaves it).
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);

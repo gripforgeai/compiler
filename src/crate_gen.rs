@@ -51,7 +51,8 @@ pub struct Sdk {
 pub fn sdk_of(path: Option<&Path>, rev: Option<&str>) -> Sdk {
     match path {
         Some(p) => Sdk {
-            path: Some(p.to_path_buf()),
+            // Written in a Cargo.toml, where a relative path would be read from the folder of the crate.
+            path: Some(crate::project::absolute(p)),
             git: SDK_GIT.into(),
             rev: String::new(),
             toolchain: std::fs::read_to_string(p.join("rust-toolchain.toml")).ok(),

@@ -603,3 +603,12 @@ fn a_key_written_twice_is_refused_and_a_warning_when_lenient() {
         );
     }
 }
+
+/// `--sdk sdk`, given from the folder of the caller, is written whole: cargo reads a path from the folder of the crate.
+#[test]
+fn a_relative_sdk_is_written_whole_in_the_crate() {
+    let sdk = gripforge_compiler::crate_gen::sdk_of(Some(std::path::Path::new("sdk")), None);
+    let toml = gripforge_compiler::crate_gen::cargo_toml("game", "1.0.0", &sdk, "");
+    let here = std::env::current_dir().unwrap().join("sdk/kit-guest");
+    assert!(toml.contains(here.to_str().unwrap()), "{toml}");
+}
