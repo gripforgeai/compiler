@@ -223,17 +223,19 @@ gripforge-build path/to/repository/demos/one --root path/to/repository
 
 ### Compiling a project received from someone else
 
-This program does not run cargo: who runs it does these four things.
+This program does not run cargo: who runs it does these four things, in a folder of its own (`/work`), new for each compilation.
 
 ```sh
 # 1. An output folder of your own, and your own kits: a .build/ or a kit the project brings is code cargo may run.
-gripforge-build received/game --out /work/out --kits-path /work/module-kits/kits --sdk /work/module-kits
-# 2. cargo from a folder out of the project (it reads .cargo/config.toml and rust-toolchain.toml in the folder it is run
-#    from and those above), 3. with only the variables it needs, in a sandbox.
-cd /work && env -i PATH="$PATH" HOME="$HOME" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+gripforge-build /received/game --out /work/out --kits-path /module-kits/kits --sdk /module-kits
+# 2. cargo from a folder out of the project (it reads .cargo/config.toml in the folder it is run from and those above),
+#    3. with only the variables it needs, in a sandbox. Run from there, cargo does not see the rust-toolchain.toml of the
+#    crate (the SDK's, copied by the build): its version is given by hand, read from that file and nowhere else.
+rust="$(sed -n 's/^channel = "\(.*\)"$/\1/p' /work/out/game/rust-toolchain.toml)"
+cd /work && env -i PATH="$PATH" HOME="$HOME" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" RUSTUP_TOOLCHAIN="${rust:?}" \
   cargo build --manifest-path /work/out/game/Cargo.toml --target-dir /work/target
 # 4. If cargo succeeded: what did rustc read?
-gripforge-build check-compiled received/game --out /work/out --kits-path /work/module-kits/kits --sdk /work/module-kits --target-dir /work/target
+gripforge-build check-compiled /received/game --out /work/out --kits-path /module-kits/kits --sdk /module-kits --target-dir /work/target
 ```
 
 When a module of the web was made of it, `--module <dir>` (the folder of its `kit-modules.json`) writes `compiled-check.json`
@@ -241,7 +243,12 @@ there once the game is accepted. `gripforge-build export` takes no module withou
 step nobody can forget, not a signature: whoever publishes compiles the game itself.
 
 `check-compiled` reads the lists of files and variables rustc writes beside each crate (`.d`), whatever macro or link led
-there. Exit code 0 accepted, 1 refused, 2 a wrong command line; `--json` for a machine:
+there. Exit code 0 accepted, 1 refused, 2 a wrong command line; `--json` for a machine, where
+`modules` names the compiled files that were judged: publish these, or what is made from them, and no other. `--target-dir` has no default and is
+refused in the folder of the project: a project can bring a `target/` and lists that say all is well.
+
+Take a new `--target-dir` for each compilation. The check compares dates (a source changed after its list, a module older
+than it), and dates can lie: a file put back with its former date, or a clock set back, is not seen in a folder used twice.
 
 | Code | When |
 |---|---|
@@ -249,7 +256,8 @@ there. Exit code 0 accepted, 1 refused, 2 a wrong command line; `--json` for a m
 | `compiled_reads_environment` | a variable of the machine is in the compiled code; those cargo makes from the package are let through, `--allow-env <NAME>` adds one for a dependency. The value is never shown |
 | `compiled_assembler` | the project's code calls the assembler, which can read any file: rustc does not list those |
 | `compiled_project_crate` | a crate of the project's folder (a kit it brings) was compiled: a warning, an error with `--kits-path` |
-| `compiled_unproven` | no list for the game, one that is not what rustc writes, a file that is gone or changed since |
+| `compiled_unproven` | no list for the game, one that is not what rustc writes, a file that is gone or changed since, a module that is not beside its list; a `--target-dir` in the project |
+| `crate_file_foreign` | a `target/` in the generated crate, inside the project: brought, or left by a cargo run without `--target-dir` |
 
 It does not see what a build script or a procedural macro reads by itself, nor what a hard link leads to.
 
