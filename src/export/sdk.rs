@@ -48,7 +48,8 @@ fn json_of(file: &Path, schema: Option<&str>) -> Result<Json, Vec<Json>> {
 }
 
 impl Sdk {
-    pub fn open(root: &Path) -> Result<Sdk, Vec<Json>> {
+    /// `web`: its web player is needed too.
+    pub fn open(root: &Path, web: bool) -> Result<Sdk, Vec<Json>> {
         let info = json_of(&root.join("sdk.json"), None)?;
         let modules = root.join("target/base-room-web");
         let player = root.join("player/web/dist/web");
@@ -64,6 +65,9 @@ impl Sdk {
             root: root.to_path_buf(),
             shared: false,
         };
+        if !web {
+            return Ok(sdk);
+        }
         // An export plays wherever WebGPU is missing: never without WebGL2.
         let backends = json_of(&sdk.player.join("renderer-manifest.json"), None)?;
         for b in ["webgpu", "webgl2"] {
@@ -91,6 +95,12 @@ impl Sdk {
 
     pub fn version_of(&self, id: &str) -> Option<&str> {
         self.entry(id)?["version"].as_str()
+    }
+
+    /// The version of a kit by its kit.api.json, whatever it was built for.
+    pub fn api_version(&self, id: &str) -> Option<&str> {
+        let api = self.apis.iter().find(|a| a["id"] == id)?;
+        api["version"].as_str()
     }
 
     pub fn poser(&self) -> Result<(String, String), Vec<Json>> {
