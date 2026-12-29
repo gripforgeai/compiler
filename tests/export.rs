@@ -398,6 +398,22 @@ fn compiled(digest: &[u8]) -> Vec<u8> {
     w
 }
 
+/// The receipt `check-compiled --module` writes beside an accepted module (tests/compiled.rs has the real one).
+fn receipt(folder: &Path) {
+    use sha2::{Digest, Sha256};
+    let sum = |f: &str| {
+        let hash = Sha256::digest(std::fs::read(folder.join(f)).unwrap());
+        hash.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
+    let module =
+        json!({ "kit-modules.json": sum("kit-modules.json"), "game.wasm": sum("game.wasm") });
+    put_json(
+        folder,
+        "compiled-check.json",
+        &json!({ "ok": true, "module": module }),
+    );
+}
+
 #[test]
 fn a_project_with_its_own_rust_needs_its_compiled_module() {
     let root = tmp("code");
@@ -417,6 +433,7 @@ fn a_project_with_its_own_rust_needs_its_compiled_module() {
             "built/kit-modules.json",
             &json!({ "kits": { "game.main": { "version": "0.1.0", "wasm": "game.wasm" } } }),
         );
+        receipt(&root.join("built"));
     };
     let given = || {
         export(&ExportOptions {
@@ -432,11 +449,12 @@ fn a_project_with_its_own_rust_needs_its_compiled_module() {
     {
         // The module or its manifest, brought by the project as a link to a file of the machine: never read.
         module(&right);
-        for linked in ["kit-modules.json", "game.wasm"] {
+        const FILES: [&str; 3] = ["kit-modules.json", "game.wasm", "compiled-check.json"];
+        for linked in FILES {
             let web = dir.join(".build/dev/web");
             let _ = std::fs::remove_dir_all(&web);
             std::fs::create_dir_all(&web).unwrap();
-            for f in ["kit-modules.json", "game.wasm"] {
+            for f in FILES {
                 let from = root.join("built").join(f);
                 if f == linked {
                     std::os::unix::fs::symlink(from, web.join(f)).unwrap();
@@ -454,6 +472,16 @@ fn a_project_with_its_own_rust_needs_its_compiled_module() {
         "code/rules.rs",
         &source,
     )]));
+    // Nothing says what rustc read to make it, or that was said of another module: not taken.
+    put(
+        &root,
+        "built/game.wasm",
+        [compiled(&right), vec![0, 1, 0]].concat(),
+    );
+    assert_eq!(codes(&given()), ["game_main_unchecked"]);
+    std::fs::remove_file(root.join("built/compiled-check.json")).unwrap();
+    assert_eq!(codes(&given()), ["game_main_unchecked"]);
+    module(&right);
     let zip = archive(&given());
     let files = unzip(&zip);
     assert!(checked(&zip).ok);

@@ -147,6 +147,14 @@ fn code(
         .filter(|w| super::zip::path_problem(w).is_none())
         .and_then(|w| std::fs::read(folder.join(w)).ok())
         .ok_or_else(|| missing(format!("the module {id} names a file that is not there")))?;
+    if let Some(why) = crate::compiled::unchecked(&folder) {
+        return Err(vec![issue(
+            "game_main_unchecked",
+            Some(&folder),
+            format!("nothing proves what the compiler read to make this module: {why}"),
+            "compile the game again with the command of the SDK (sdk compile), or run gripforge-build check-compiled --module <dir> after cargo",
+        )]);
+    }
     let mut read = Vec::new();
     for s in &found.sources {
         let path = gripforge_scene_format::sources::normal(&s.declared)

@@ -236,6 +236,10 @@ cd /work && env -i PATH="$PATH" HOME="$HOME" CARGO_HOME="${CARGO_HOME:-$HOME/.ca
 gripforge-build check-compiled received/game --out /work/out --kits-path /work/module-kits/kits --sdk /work/module-kits --target-dir /work/target
 ```
 
+When a module of the web was made of it, `--module <dir>` (the folder of its `kit-modules.json`) writes `compiled-check.json`
+there once the game is accepted. `gripforge-build export` takes no module without that receipt (`game_main_unchecked`). It is a
+step nobody can forget, not a signature: whoever publishes compiles the game itself.
+
 `check-compiled` reads the lists of files and variables rustc writes beside each crate (`.d`), whatever macro or link led
 there. Exit code 0 accepted, 1 refused, 2 a wrong command line; `--json` for a machine:
 
@@ -372,7 +376,7 @@ kept as written, never read, never an error.
 | `key_duplicate` | a key written twice in one object of the project, of a file it includes or of a scene file: the readers keep the last one without a word (a warning with `--lenient`) |
 | `file_not_json`, `project_missing` | the project or a file cannot be read, with the line and column |
 | `generator_missing`, `generator_failed` | the generator refuses the project |
-| `asset_missing`, `lfs_pointer`, `path_refused`, `hud_missing`, `hud_not_built`, `kit_version`, `game_main_missing`, `game_main_stale`, `sdk_missing`, `sdk_incomplete`, `target_not_ready` | `export` only: what the archive cannot take, or the SDK does not have |
+| `asset_missing`, `lfs_pointer`, `path_refused`, `hud_missing`, `hud_not_built`, `kit_version`, `game_main_missing`, `game_main_stale`, `game_main_unchecked`, `sdk_missing`, `sdk_incomplete`, `target_not_ready` | `export` only: what the archive cannot take, or the SDK does not have |
 | `write_failed` | the output folder cannot be written |
 | `source_missing`, `source_outside`, `source_duplicate`, `source_not_rust`, `sources_invalid`, `source_name_invalid`, `source_unreadable`, `source_mod_undeclared` | a file of `sources` that cannot be a module of game.main ([the table](docs/sources.md#errors)) |
 | `sources_module_missing`, `sources_module_ambiguous` | no source declares the module of the game (`pub struct X;` + `impl KitModule for X`), or several |

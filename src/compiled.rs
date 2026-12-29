@@ -21,10 +21,11 @@ use serde_json::{json, Value as Json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "usage: gripforge-build check-compiled [<project.gripforge | folder>] [--target-dir <dir>]... [--out <dir>] [--dev] [--kits-path <dir>] [--sdk <dir>] [--allow-dir <dir>]... [--allow-env <NAME>]... [--json]
+pub const USAGE: &str = "usage: gripforge-build check-compiled [<project.gripforge | folder>] [--target-dir <dir>]... [--out <dir>] [--dev] [--kits-path <dir>] [--sdk <dir>] [--allow-dir <dir>]... [--allow-env <NAME>]... [--module <dir>] [--json]
          after cargo: refuses the compiled game when rustc read a file out of the project, the kits and the dependencies, or a
          variable of the machine. --target-dir: where cargo wrote (default: target/ in the generated crate). --out, --dev,
-         --kits-path, --sdk: as given to the build.";
+         --kits-path, --sdk: as given to the build. --module: the folder of the module made of it (kit-modules.json); accepted, it
+         gets the receipt an export asks for.";
 
 /// What the caller says of the compilation.
 #[derive(Debug, Clone, Default)]
@@ -40,6 +41,55 @@ pub struct Options {
     pub dirs: Vec<PathBuf>,
     /// Other variables the dependencies may read (never the code of the project).
     pub env: Vec<String>,
+}
+
+/// The receipt of an accepted game, beside the module made of what was compiled: the SHA-256 of `kit-modules.json` and of
+/// the files it names. An export takes no module without it. It is a step nobody can forget, not a signature: a project may
+/// bring a module and its receipt, but then nothing of this machine is in them.
+pub const RECEIPT: &str = "compiled-check.json";
+
+/// The files of a module folder and their SHA-256, or the one that cannot be read.
+fn sums(folder: &Path) -> Result<Json, String> {
+    let read = |name: &str| {
+        std::fs::read(folder.join(name)).map_err(|e| format!("{name} cannot be read: {e}"))
+    };
+    let manifest = read("kit-modules.json")?;
+    let m: Json =
+        serde_json::from_slice(&manifest).map_err(|e| format!("kit-modules.json: {e}"))?;
+    let mut out = json!({ "kit-modules.json": crate::export::sha256(&manifest) });
+    fn names<'a>(entry: &'a Json, out: &mut Vec<&'a str>) {
+        for (k, v) in entry.as_object().into_iter().flatten() {
+            match v {
+                Json::String(s) if k == "wasm" || k == "api" => out.push(s),
+                Json::Object(_) => names(v, out),
+                _ => {}
+            }
+        }
+    }
+    let mut files = Vec::new();
+    names(&m["kits"], &mut files);
+    for f in files {
+        if crate::export::zip::path_problem(f).is_some() {
+            return Err(format!("{f:?} is not a file of the folder"));
+        }
+        out[f] = json!(crate::export::sha256(&read(f)?));
+    }
+    Ok(out)
+}
+
+/// Why the module in `folder` has no right receipt, or `None`.
+pub fn unchecked(folder: &Path) -> Option<String> {
+    let receipt = std::fs::read(folder.join(RECEIPT))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Json>(&b).ok());
+    let Some(receipt) = receipt else {
+        return Some(format!("there is no {RECEIPT} beside it"));
+    };
+    match sums(folder) {
+        Err(why) => Some(why),
+        Ok(now) if receipt["ok"] == true && receipt["module"] == now => None,
+        Ok(_) => Some(format!("{RECEIPT} is of another module")),
+    }
 }
 
 /// What a `.d` of rustc holds.
@@ -191,6 +241,7 @@ pub fn check(o: &Options) -> Checked {
     targets.iter().for_each(|t| walk(t, &mut found));
     found.sort();
     let mut brought = BTreeSet::new();
+    let mut proven: BTreeSet<PathBuf> = BTreeSet::new();
     for d in &found {
         let read = std::fs::read_to_string(d).map_err(|_| "cannot be read");
         let info = match read.as_deref().map_err(|e| *e).and_then(dep_info) {
@@ -211,6 +262,9 @@ pub fn check(o: &Options) -> Checked {
         let name = d.file_name().unwrap_or_default().to_string_lossy();
         let the_game = name.starts_with(LIBRARY);
         r.game += usize::from(the_game);
+        if the_game {
+            proven.extend(targets.iter().filter(|t| d.starts_with(t)).cloned());
+        }
         // rustc runs in the folder of the generated crate for it, and gives the others by their whole path.
         let files: Vec<(&String, Option<PathBuf>)> = info
             .files
@@ -279,9 +333,8 @@ pub fn check(o: &Options) -> Checked {
             }
         }
     }
-    if r.game == 0 {
-        let at = targets.first().unwrap_or(&game);
-        r.issues.push(error("compiled_unproven", at, format!("no list of files of the game ({LIBRARY}*.d) in {}: nothing proves what was compiled", targets.iter().map(|t| t.display().to_string()).collect::<Vec<_>>().join(", ")), AGAIN));
+    for t in targets.iter().filter(|t| !proven.contains(*t)) {
+        r.issues.push(error("compiled_unproven", t, format!("no list of files of the game ({LIBRARY}*.d) in {}: nothing proves what was compiled", t.display()), AGAIN));
     }
     if !brought.is_empty() {
         let names = brought.into_iter().collect::<Vec<_>>().join(", ");
@@ -295,6 +348,7 @@ pub fn check(o: &Options) -> Checked {
 
 pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str)) -> i32 {
     let (mut o, mut as_json, mut wrong) = (Options::default(), false, None);
+    let mut module: Option<PathBuf> = None;
     let mut it = argv.iter();
     while let Some(x) = it.next() {
         let mut value = || {
@@ -312,6 +366,7 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
             "--sdk" => o.sdk = Some(value().into()),
             "--allow-dir" => o.dirs.push(value().into()),
             "--allow-env" => o.env.push(value()),
+            "--module" => module = Some(value().into()),
             "--json" => as_json = true,
             "--help" | "-h" => {
                 out(USAGE);
@@ -327,11 +382,26 @@ pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str
         err(USAGE);
         return 2;
     }
-    let r = check(&o);
+    let mut r = check(&o);
+    let mut answer = json!({ "schema": "gripforge.compiled-check/1", "ok": r.ok, "crates": r.crates, "game": r.game, "files": r.files });
+    if let Some(m) = &module {
+        let receipt = m.join(RECEIPT);
+        // An older receipt never stays beside a module that was refused.
+        let _ = std::fs::remove_file(&receipt);
+        let sealed = r.ok.then(|| {
+            answer["module"] = sums(m)?;
+            std::fs::write(&receipt, pretty(&answer)).map_err(|e| e.to_string())
+        });
+        if let Some(Err(why)) = sealed {
+            r.ok = false;
+            r.issues.push(json!({ "level": "error", "code": "compiled_unproven", "file": m.to_string_lossy(),
+                "message": format!("the module cannot get its receipt: {why}"), "fix": "give the folder of kit-modules.json, made of what was compiled" }));
+        }
+    }
     if as_json {
-        out(&pretty(
-            &json!({ "schema": "gripforge.compiled-check/1", "ok": r.ok, "issues": r.issues, "crates": r.crates, "game": r.game, "files": r.files }),
-        ));
+        answer["ok"] = json!(r.ok);
+        answer["issues"] = json!(r.issues);
+        out(&pretty(&answer));
     } else {
         for i in &r.issues {
             err(&crate::report::line(i, "check-compiled"));
