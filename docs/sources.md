@@ -102,7 +102,8 @@ nothing is written.
 | Code | When |
 |---|---|
 | `sources_invalid` | `sources` is not a list of strings |
-| `source_outside` | an absolute path, a drive, a `\`, a `..`, or a link that leads out of the project |
+| `source_outside` | an absolute path, a drive, a `\`, a `..`, or a link that leads out of the project; or a source that makes the compiler read out of it (`include!`, `include_str!`, `include_bytes!`), by a path that is not one plain string, through a macro, or by the assembler |
+| `source_environment` | the code reads a variable of the machine that compiles (`env!`, `option_env!`, also renamed or handed to a macro); only `CARGO_PKG_...` is let through |
 | `source_not_rust` | a file that is not `.rs` |
 | `source_duplicate` | the same file twice (also through `./` or a link), or two files whose names make the same module |
 | `source_missing` | the file is not there |

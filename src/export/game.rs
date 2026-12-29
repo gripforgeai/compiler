@@ -4,7 +4,10 @@
 
 use super::{assets, issue, sdk::Sdk, ExportOptions};
 use crate::core::{DEBUG_KIT, DEV_KITS, GAME_MODULE};
-use crate::project::{absolute, project_file, project_files, read_json, read_project, BuildError};
+use crate::project::{
+    absolute, project_file, project_files_in, read_json, read_project_in, BuildError,
+};
+use crate::reach::Reach;
 use gripforge_scene_format::expand::{SCENE_FILES, SCENE_FILE_ISSUES};
 use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
@@ -215,8 +218,16 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
     let file = project_file(o.project.as_deref()).map_err(one)?;
     let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     assets::inside(&dir, &file).map_err(|m| vec![assets::refused(&file, m)])?;
-    let project = read_project(&file, "file_not_json").map_err(one)?;
-    let files = project_files(&project, &dir).map_err(one)?;
+    // The keys written twice, in the project and the files it includes: refused as by a build.
+    let mut twice = Vec::new();
+    let project = read_project_in(&file, &file, "file_not_json", None, &mut twice).map_err(one)?;
+    let files = project_files_in(&project, &Reach::project(&dir), &mut twice).map_err(one)?;
+    if !twice.is_empty() && !o.lenient {
+        for i in &mut twice {
+            i["level"] = json!("error");
+        }
+        return Err(twice);
+    }
     // The included and scene files are read into the game.json: they must be files of the project too.
     let wrong: Vec<Json> = files
         .keys()
@@ -235,6 +246,7 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
         "lenient": o.lenient, "targets": ["bevy-web"] }),
     );
     let mut issues = answer["issues"].as_array().cloned().unwrap_or_default();
+    issues.append(&mut twice);
     for i in &mut issues {
         if i["code"] == "config_secret_inline" {
             // A warning of a build, a refusal here: what goes in the archive is public.

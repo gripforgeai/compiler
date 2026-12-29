@@ -189,6 +189,12 @@ pub fn export(o: &ExportOptions) -> ExportResult {
             .clone()
             .unwrap_or_else(|| game.dir.join(".build/export")),
     );
+    // Its own `.build/` may be a link to elsewhere: never written through. A folder given by --out is the caller's.
+    if o.out.is_none() && crate::reach::Reach::project(&game.dir).at(&out).is_err() {
+        r.issues
+            .push(assets::refused(&out, "it goes through a link".into()));
+        return r;
+    }
     let name = format!("{}-{}-web.zip", slug(&game.id), slug(&game.version));
     match write(&out, &name, &files, o.folder) {
         Ok(a) => {

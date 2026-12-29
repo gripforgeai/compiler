@@ -17,6 +17,8 @@
 //! (links resolved), its module name is free, it declares no `mod x;` of its own (every file of the game is declared),
 //! and there is one module of the game.
 
+use crate::reach::{shape_error, Reach};
+use crate::rust_reads::{file_modules, first_out, tokens, Token, ENVIRONMENT};
 use gripforge_scene_format::sources::{declared, normal, KEY};
 use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
@@ -75,76 +77,6 @@ fn issue(code: &str, file: &Path, field: &str, message: String, fix: &str) -> Js
     json!({ "level": "error", "code": code, "file": file.to_string_lossy(), "field": field, "message": message, "fix": fix })
 }
 
-/// Rust source without its comments and the text of its strings and characters: what is looked for in.
-pub fn code_only(text: &str) -> String {
-    let b = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < b.len() {
-        match (b[i], b.get(i + 1)) {
-            (b'/', Some(b'/')) => {
-                while i < b.len() && b[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            (b'/', Some(b'*')) => {
-                let mut depth = 0;
-                while i < b.len() {
-                    if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
-                        depth += 1;
-                        i += 2;
-                    } else if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
-                        depth -= 1;
-                        i += 2;
-                        if depth == 0 {
-                            break;
-                        }
-                    } else {
-                        i += 1;
-                    }
-                }
-                out.push(' ');
-            }
-            (b'"', _) => {
-                i += 1;
-                while i < b.len() && b[i] != b'"' {
-                    i += if b[i] == b'\\' { 2 } else { 1 };
-                }
-                i += 1;
-                out.push_str("\"\"");
-            }
-            _ => {
-                let c = text[i..].chars().next().unwrap_or(' ');
-                out.push(c);
-                i += c.len_utf8();
-            }
-        }
-    }
-    out
-}
-
-/// The tokens of Rust source: identifiers, and every other character but spaces alone.
-pub fn tokens(code: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut word = String::new();
-    for c in code.chars() {
-        if c.is_alphanumeric() || c == '_' {
-            word.push(c);
-            continue;
-        }
-        if !word.is_empty() {
-            out.push(std::mem::take(&mut word));
-        }
-        if !c.is_whitespace() {
-            out.push(c.to_string());
-        }
-    }
-    if !word.is_empty() {
-        out.push(word);
-    }
-    out
-}
-
 fn is_ident(s: &str) -> bool {
     s.chars()
         .next()
@@ -155,43 +87,32 @@ fn is_ident(s: &str) -> bool {
 /// The modules of the game a source declares: each `pub struct X;` with `impl KitModule for X` (a path ending in
 /// `KitModule` too: `gripforge_kit_guest::KitModule`).
 pub fn find_modules(text: &str) -> Vec<String> {
-    let t = tokens(&code_only(text));
+    let t = tokens(text);
     let mut impls = Vec::new();
     let mut units = Vec::new();
     for k in 0..t.len() {
-        if t[k] == "impl" {
+        if t[k].is("impl") {
             let end = t[k..]
                 .iter()
-                .position(|x| x == "for" || x == "{" || x == ";")
+                .position(|x| x.is("for") || x.is("{") || x.is(";"))
                 .map(|e| k + e);
-            if let Some(e) = end.filter(|e| t[*e] == "for" && *e > k && t[*e - 1] == "KitModule") {
-                if let Some(name) = t.get(e + 1) {
-                    impls.push(name.clone());
+            if let Some(e) = end.filter(|e| t[*e].is("for") && t[*e - 1].is("KitModule")) {
+                if let Some(name) = t.get(e + 1).and_then(Token::word) {
+                    impls.push(name.to_string());
                 }
             }
         }
-        if t[k] == "pub" && t.get(k + 1).map(String::as_str) == Some("struct") {
-            if let (Some(name), Some(";")) = (t.get(k + 2), t.get(k + 3).map(String::as_str)) {
-                units.push(name.clone());
+        if t[k].is("pub") && t.get(k + 1).is_some_and(|x| x.is("struct")) {
+            if let (Some(name), Some(end)) = (t.get(k + 2).and_then(Token::word), t.get(k + 3)) {
+                if end.is(";") {
+                    units.push(name.to_string());
+                }
             }
         }
     }
     let mut found: Vec<String> = impls.into_iter().filter(|n| units.contains(n)).collect();
     found.dedup();
     found
-}
-
-/// The `mod x;` a source declares (a module in a file of its own, which the project does not list).
-pub fn file_modules(text: &str) -> Vec<String> {
-    let t = tokens(&code_only(text));
-    (0..t.len())
-        .filter(|&k| {
-            t[k] == "mod"
-                && t.get(k + 1).is_some_and(|n| is_ident(n))
-                && t.get(k + 2).map(String::as_str) == Some(";")
-        })
-        .map(|k| t[k + 1].clone())
-        .collect()
 }
 
 /// The game's code of a project (`dir`: the folder of `file`, the project file). `Ok(None)`: no `sources` (the module
@@ -203,27 +124,31 @@ pub fn game_code(
     warnings: &mut Vec<Json>,
 ) -> Result<Option<GameCode>, Vec<Json>> {
     let list = declared(project);
-    let root = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    // The code of the game is in its project, whatever the folders the caller opens to the data.
+    let reach = Reach::project(dir);
     let mut issues = Vec::new();
     let mut sources: Vec<Source> = Vec::new();
     let mut found: Vec<(String, String)> = Vec::new();
+    let (mut texts, mut fields) = (Vec::new(), Vec::new());
     for (i, path) in list.iter().enumerate() {
         let field = format!("{KEY}[{i}]");
         let Some(n) = normal(path) else {
             continue; // said by the common core (source_outside)
         };
         let at = dir.join(&n);
-        if !at.is_file() {
+        let there = match shape_error(&n).map_or_else(|| reach.at(&at), Err) {
+            Ok(f) => f.filter(|f| f.is_file()),
+            Err(why) => {
+                issues.push(issue("source_outside", file, &field, format!("{path:?} {why}: it is not read"),
+                    "keep the game's code inside the folder of the project file (a link may not lead out of it)"));
+                continue;
+            }
+        };
+        let Some(real) = there else {
             issues.push(issue("source_missing", file, &field, format!("{path}, declared in sources, is not there ({})", at.display()),
                 "write the file, or remove it from sources (paths are relative to the folder of the project file)"));
             continue;
-        }
-        let real = at.canonicalize().unwrap_or_else(|_| at.clone());
-        if !real.starts_with(&root) {
-            issues.push(issue("source_outside", file, &field, format!("{path} leads outside the project ({})", real.display()),
-                "keep the game's code inside the folder of the project file (a link may not lead out of it)"));
-            continue;
-        }
+        };
         let module = real
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -284,11 +209,28 @@ pub fn game_code(
         for name in find_modules(&text) {
             found.push((module.clone(), name));
         }
+        texts.push((real.clone(), text));
+        fields.push(field);
         sources.push(Source {
             declared: path.clone(),
             file: real,
             module,
         });
+    }
+    // The code is compiled later, on this machine: it reads the files of the project only, like its data.
+    if let Some((i, (what, why))) = first_out(&texts, &reach) {
+        let (code, fix) = if why == ENVIRONMENT {
+            ("source_environment", "write the value in the project (a variable, the config of a kit) and read it there; `env` is free as a name only in a game that defines no macro")
+        } else {
+            ("source_outside", "read a file of the project only, by its path from the Rust file, written as one string: include_str!(\"../data/table.txt\")")
+        };
+        issues.push(issue(
+            code,
+            &sources[i].file,
+            &fields[i],
+            format!("{}: {what} {why}", sources[i].declared),
+            fix,
+        ));
     }
     // The .rs files beside the project that it does not declare: never compiled, said.
     if let Ok(rd) = std::fs::read_dir(dir) {

@@ -362,6 +362,30 @@ fn a_link_of_the_project_is_never_followed() {
     std::fs::remove_dir_all(dir.join("models")).unwrap();
     std::os::unix::fs::symlink(root.join("secret"), dir.join("models")).unwrap();
     assert_eq!(codes(&run(&root, &dir, "o")), ["path_refused"]);
+    // Its own .build/, a link: nothing is written through it.
+    let dir = game(&root, &project());
+    std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere"), dir.join(".build")).unwrap();
+    let r = export(&ExportOptions {
+        project: Some(dir.clone()),
+        sdk: Some(root.join("sdk")),
+        ..Default::default()
+    });
+    assert_eq!(codes(&r), ["path_refused"]);
+    assert!(!root.join("elsewhere/export").exists());
+}
+
+/// A key written twice would export what its author did not read: refused, as by a build.
+#[test]
+fn a_key_written_twice_is_refused() {
+    let root = tmp("twice");
+    sdk(&root);
+    let dir = game(&root, &project());
+    let file = dir.join("project.gripforge");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let twice = text.trim_end().strip_suffix('}').unwrap().to_string() + ", \"id\": \"other\" }";
+    std::fs::write(&file, twice).unwrap();
+    assert_eq!(codes(&run(&root, &dir, "o")), ["key_duplicate"]);
 }
 
 /// A wasm with the section a compiled game code carries.

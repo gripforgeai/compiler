@@ -58,6 +58,7 @@ gripforge-build path/to/demo --kits-path path/to/module-kits/kits   # a demo of 
 | `<project>` | `project.gripforge`, or its folder (`project.gripforge`, else the only `*.gripforge`); default the current folder |
 | `--out <dir>` | where the generated files go (default `.build/` beside the project) |
 | `--kits-path <dir>` | take the kits (`<kit>/kit.api.json` and `<kit>/access/rust/`) from this folder instead of the kits downloaded into the project: the `kits/` of the sources of the kits, for their demos (below); default: found in the project |
+| `--root <dir>` | repeatable: a folder out of the project that it may read (its included files and scene files), given by who runs the compiler, never by the project; default none: a project reads its own folder ([below](#what-a-project-may-read)) |
 | `--sdk <dir>` | a local SDK: the generated crate takes its SDK crates (`gripforge-kit-guest`, `gripforge-kit-access`) by path, from this repository's `sdk/` (crates at its top) or a checkout of the kits repository (under `core/`) |
 | `--sdk-rev <tag, commit or branch>` | without `--sdk`: the revision of this repository whose `sdk/` the generated crate takes by git (default the compiler's tag, `v<version>`) |
 | `--check` | the strict check only |
@@ -189,6 +190,41 @@ makes the compiler read every kit, and so its accessor, in the sources (`kits/<k
 gripforge-build path/to/demo --kits-path path/to/module-kits/kits --sdk path/to/module-kits
 ```
 
+## What a project may read
+
+A project may come from anyone: it reads the files of its own folder, and nothing else. Every path it gives is checked
+in one place ([`src/reach.rs`](src/reach.rs)), on its text (relative, with `/`, no drive, no NUL) and on the real place
+of the file, links resolved:
+
+| What the project gives | Refused with |
+|---|---|
+| `includes[].file` (at any depth), `data.scenes[].file`, the `scene` of a node, the target of a root alias (`#tests/…`) in its `package.json`, the id of an asset HUD, `project.gripforge` itself when it is a link | `path_refused` |
+| the kits it brings (`kits/`, `.gripforge/kits/`): `kit.api.json` and every file of `access/rust/` | `path_refused` |
+| a `.build/` it brings, with links to elsewhere: a build would write there | `path_refused` |
+| a GLB behind a link, with `--compress-textures`: never read, never sent | `path_refused` (warning) |
+| `sources`, and what this Rust makes the compiler read (`include!`, `include_str!`, `include_bytes!`, a module in a file of its own, the assembler) | `source_outside`, `source_mod_undeclared` |
+| `env!` and `option_env!` in this Rust, but for `CARGO_PKG_...`: a variable of the machine would end in the game | `source_environment` |
+
+The message names the field and the path as written, says the same thing whether the file is there or not, and never
+shows what a file holds. A model, a texture or a sound named in the data is not read by a build: its path goes into
+`game.json` as written.
+
+A demo that reads a shared part of its repository needs the folder opened by who runs the compiler:
+
+```sh
+gripforge-build path/to/repository/demos/one --root path/to/repository
+```
+
+`--root` opens the data only: the game's code (`sources`) stays in its project. A kit that a project brings is code: its
+crate is compiled with the game, and cargo runs its build script if it has one. To compile a project received from
+someone else, give the kits yourself (`--kits-path`) and run cargo in a sandbox, with only the variables it needs:
+this program does not run cargo, who runs it chooses them.
+
+```sh
+env -i PATH="$PATH" HOME="$HOME" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+  cargo build --manifest-path my-game/.build/game/Cargo.toml
+```
+
 ## Texture compression (`--compress-textures`)
 
 The compiler only CALLS the public route of GripForge (no key); the compression itself (KTX2 / Basis) is done by the
@@ -307,6 +343,9 @@ kept as written, never read, never an error.
 | `access_missing` | a kit of the built game has no `accessor/Cargo.toml` in its folder |
 | `access_mismatch` | the accessor in a kit's folder is not `gripforge-kit-access-<kit>` at the kit's version |
 | `kits_incompatible` | a `kit.api.json` of another schema |
+| `path_refused` | a path of the project leads out of its folder ([what a project may read](#what-a-project-may-read)) |
+| `root_missing` | a folder given by `--root` is not there |
+| `key_duplicate` | a key written twice in one object of the project, of a file it includes or of a scene file: the readers keep the last one without a word (a warning with `--lenient`) |
 | `file_not_json`, `project_missing` | the project or a file cannot be read, with the line and column |
 | `generator_missing`, `generator_failed` | the generator refuses the project |
 | `asset_missing`, `lfs_pointer`, `path_refused`, `hud_missing`, `hud_not_built`, `kit_version`, `game_main_missing`, `game_main_stale`, `sdk_missing`, `sdk_incomplete`, `target_not_ready` | `export` only: what the archive cannot take, or the SDK does not have |
@@ -332,10 +371,11 @@ cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all --check
 | `crates/sources-digest` | the digest of the game's code (`gripforge-sources-digest`: `const fn` FNV-1a 64 over the files of `sources`), its one copy: the generated crate of `game.main` gets its file as it is (`SOURCE`), the kits repository imports the crate by git at a pinned commit (the common code lives here, decision of 21/11) |
 | `src/core.rs`, `src/strict.rs` | the core of a build: the strict rules, the packing of the built game, the call of the generator |
 | `src/project.rs` | reads the project, the scene files it still names, the kits of the project |
+| `src/reach.rs`, `src/rust_reads.rs` | what a project may read: the one check of every path it gives, and of what its Rust makes the compiler read |
 | `src/crate_gen.rs` | the crate of the game's module |
 | `src/sources.rs` | the game's code of `sources`: the files on the disk, the module of the game |
 | `src/build.rs`, `src/cli.rs`, `src/report.rs`, `src/json.rs` | the command, its lines and its JSON report |
-| `tests/` | `check.rs` (each way to break the room, one located error), `build.rs` (golden files, messages of a broken project, reading, command line), `core.rs` (the ops and the strict rules), `sources.rs` (the game's code of `sources`), `game-code/rules.rs` (an example built by the CI), `accept/fps-shooter` (the acceptance, by hand) |
+| `tests/` | `check.rs` (each way to break the room, one located error), `build.rs` (golden files, messages of a broken project, reading, command line), `core.rs` (the ops and the strict rules), `sources.rs` (the game's code of `sources`), `paths.rs` (a trapped project per kind of path), `game-code/rules.rs` (an example built by the CI), `accept/fps-shooter` (the acceptance, by hand) |
 | `examples/room` | the example project and the `kit.api.json` of its kits, frozen |
 
 ## Releases

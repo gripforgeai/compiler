@@ -61,6 +61,28 @@
     said by a warning (`solid_not_posed`, never promoted), where `rotation_dropped` was promoted. The kits repository
     raises its pin (twin PR).
 
+- **A project reads its own folder only** (`src/reach.rs`, the one check of every path a project gives; `src/rust_reads.rs`
+  for its Rust). An include, a scene file, a root alias, a link, a kit the project brings, the id of an asset HUD or an
+  `include_str!` that leads out of the project is refused (`path_refused`, `source_outside` for the code) before
+  it is read, without a word of the file. A `.build/` with links to elsewhere is not written through, a GLB behind
+  such a link is not sent by `--compress-textures`.
+  - **What changes for a caller**: a project that includes a file above its folder (`../`, `#tests/…`: the demos of a
+    repository) needs the new option `--root <dir>` (repeatable), given by who runs the compiler.
+  - The Rust of `sources` is read as the language writes it: a `'"'` or a raw string no longer hides what follows.
+
+- **A key written twice in one object is refused** (`key_duplicate`; a warning with `--lenient`), in the project, a file it
+  includes or a scene file: the last value won without a word. The validator of the format in the kits repository
+  (`project-schema --validate`) already says it.
+
+- **The code of a game does not read the environment of the machine that compiles it** (`source_environment`): `env!` and
+  `option_env!` are refused in `sources`, but for `CARGO_PKG_...`. This program does not run cargo: who runs it gives it only
+  the variables it needs (README, "What a project may read").
+
+- **What a project names is written as a text, never as code** (`crates/scene-format/src/emit.rs`, the one place where an
+  id, a name, a version or a path of a project becomes Rust or TOML). With `--lenient`, an id of project that is not
+  valid went as it was into the `Cargo.toml` of the game: a line end in it could add a dependency. The names of scenes,
+  nodes and kits had the same door in the comments of the generated Rust. A valid project gives the same files, byte for byte.
+
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two
   embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's
   config that names an asset without `file` get the project's folder of that asset (`.build/hud/<id>/`, then `hud/<id>/`

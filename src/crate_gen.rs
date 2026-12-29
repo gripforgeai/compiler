@@ -19,6 +19,7 @@
 use crate::access::{relative, Access};
 use crate::json::pretty;
 use crate::sources::GameCode;
+use gripforge_scene_format::emit::{comment, rust_string, toml_string, word};
 use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
 
@@ -97,7 +98,7 @@ fn dep(sdk: &Sdk, krate: &str, dir: &str, extra: &str) -> String {
     match &sdk.path {
         Some(p) => format!(
             "{krate} = {{ path = {}{extra} }}",
-            Json::String(sdk_dir(p, dir).to_string_lossy().into_owned())
+            toml_string(&sdk_dir(p, dir).to_string_lossy())
         ),
         None => {
             let pin = if is_tag(&sdk.rev) {
@@ -109,8 +110,8 @@ fn dep(sdk: &Sdk, krate: &str, dir: &str, extra: &str) -> String {
             };
             format!(
                 "{krate} = {{ git = {}, {pin} = {}{extra} }}",
-                Json::String(sdk.git.clone()),
-                Json::String(sdk.rev.clone())
+                toml_string(&sdk.git),
+                toml_string(&sdk.rev)
             )
         }
     }
@@ -128,8 +129,8 @@ pub fn access_deps(crate_dir: &Path, accessors: &[Access]) -> String {
             format!(
                 "{} = {{ path = {}, version = {} }}\n",
                 f.krate,
-                Json::String(path),
-                Json::String(format!("={}", f.version))
+                toml_string(&path),
+                toml_string(&format!("={}", f.version))
             )
         })
         .collect()
@@ -139,7 +140,7 @@ pub fn access_deps(crate_dir: &Path, accessors: &[Access]) -> String {
 pub fn cargo_toml(project_id: &str, version: &str, sdk: &Sdk, accessors: &str) -> String {
     format!(
         r#"{header}
-# The game's own module ({GAME_MODULE}) of the project {project_id}: its scenes posed by compiled code, its kits called
+# The game's own module ({GAME_MODULE}) of the project {project}: its scenes posed by compiled code, its kits called
 # through their accessors (one crate per kit, in the kit's folder), never linked.
 [package]
 name = "gripforge-game-{name}"
@@ -181,8 +182,9 @@ lto = "thin"
 strip = true
 "#,
         header = HEADER.replacen("//", "#", 1),
-        name = project_id.replace('_', "-"),
-        version = Json::String(version.into()),
+        project = comment(project_id),
+        name = word(project_id, '-').replace('_', "-"),
+        version = toml_string(version),
         guest = dep(sdk, "gripforge-kit-guest", "kit-guest", ""),
         accessor = dep(
             sdk,
@@ -209,11 +211,11 @@ pub fn digest_rs(src: &Path, c: &GameCode) -> String {
         .map(|f| {
             format!(
                 "    ({}, include_bytes!({})),\n",
-                Json::String(
-                    gripforge_scene_format::sources::normal(&f.declared)
+                rust_string(
+                    &gripforge_scene_format::sources::normal(&f.declared)
                         .unwrap_or_else(|| f.declared.clone())
                 ),
-                Json::String(relative(src, &f.file).to_string_lossy().replace('\\', "/"))
+                rust_string(&relative(src, &f.file).to_string_lossy().replace('\\', "/"))
             )
         })
         .collect();
@@ -241,7 +243,7 @@ pub fn lib_rs(src: &Path, code: Option<&GameCode>, dev: bool) -> String {
             for f in &c.sources {
                 out.push_str(&format!(
                     "#[path = {}]\npub mod {};\n",
-                    Json::String(relative(src, &f.file).to_string_lossy().replace('\\', "/")),
+                    rust_string(&relative(src, &f.file).to_string_lossy().replace('\\', "/")),
                     f.module
                 ));
             }
@@ -324,7 +326,7 @@ impl KitModule for Game {{
     }}
 }}
 "#,
-        id = Json::String(GAME_MODULE.into())
+        id = rust_string(GAME_MODULE)
     )
 }
 
@@ -452,7 +454,7 @@ impl KitModule for Game {{
     }}
 }}
 "#,
-        id = Json::String(GAME_MODULE.into()),
+        id = rust_string(GAME_MODULE),
         path = c.entry_path(),
     )
 }
