@@ -66,14 +66,15 @@ pub fn resolve_with_files(project: &Json, files: &Map<String, Json>) -> Json {
     })
 }
 
-fn dir_of(path: &str) -> &str {
+/// The folder of a path, its last `/` kept (what [`join`] takes).
+pub fn dir_of(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..=i])
 }
 
 /// `dir` + `file`, with `.` and `..` folded (leading `..` kept: the reader resolves them from the project's folder). A
 /// `file` that starts with a root alias (`#tests/…`, crate::path::ROOT_ALIASES) starts from the root, whatever `dir`;
 /// a `..` never folds the alias away (it stays, and [`crate::path::root_alias_error`] refuses the path).
-fn join(dir: &str, file: &str) -> String {
+pub fn join(dir: &str, file: &str) -> String {
     let whole = if file.starts_with('#') {
         file.to_string()
     } else {

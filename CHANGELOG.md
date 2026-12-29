@@ -1,6 +1,21 @@
 # Changes
 
-## [Unreleased] (0.1.2)
+## [0.2.0]
+
+- **`gripforge-build export`: a project becomes a playable archive, nothing compiled** (`src/export/`). Target `web`: the
+  kits, the page and the player already built in an SDK (`--sdk`), the game's data and the files they name, in one zip
+  `gripforge.export/1` whose `export.json` gives the size and SHA-256 of every file. Same project, same SDK: same bytes.
+  Every address in it is relative. Refused, nothing written: a missing file, a Git LFS pointer, a link, a path out of the
+  project, a kit at another version than the SDK's, a game with its own Rust whose compiled module is not given
+  (`--game-module`) or is not of its sources. The desktop and server targets answer `target_not_ready`.
+- **`gripforge-build export --check <file.zip>`**: is an archive whole? A check of integrity, not of origin: it is not enough to
+  publish an archive, and its answer says so. Only the exact form an export writes is read (no extra field, comment, nor byte
+  outside the directory: what makes two programs see two contents in one zip), the files one at a time. `--sdk <dir>` compares the
+  page, the player and the kits with an SDK and names the files that differ.
+- **`check-compiled --module <dir>`** writes the receipt of an accepted game beside its module (`compiled-check.json`), and `export` takes
+  no module without it (`game_main_unchecked`). Each `--target-dir` has to prove the game. A relative `--sdk` is written whole in the crate.
+- The builds for a shared memory are out of an export, `--shared-memory` takes them. The posing options of `dev.builder` go to the
+  poser of the exported game.
 
 - **No secret in project.gripforge, recommended** (module-kits docs/design/sides.md § 3.3, step 9; decision of
   Damien of 09/12: recommended, never forbidden). A kit marks a key of its `configSchema` secret with `"x-secret": true` (name to be validated);
@@ -47,6 +62,36 @@
     same; a tilted or scaled instance is drawn tilted and scaled. The strict build no longer refuses it: its upright solid is
     said by a warning (`solid_not_posed`, never promoted), where `rotation_dropped` was promoted. The kits repository
     raises its pin (twin PR).
+
+- **The files a project names stay in its folder** (`src/reach.rs`, the one check of a path a project gives). An include,
+  a scene file, a root alias, a kit the project brings or the id of an asset HUD that leads out of it, by `..`, an absolute
+  path or a link, is refused (`path_refused`) before it is read, without a word of the file. A link is followed before the
+  `..` after it, as the system does. A `.build/` with links to elsewhere is not written through, a GLB behind such a link
+  is not sent by `--compress-textures`.
+  - **What changes for a caller**: a project that includes a file above its folder (`../`, `#tests/…`: the demos of a
+    repository) needs the new option `--root <dir>` (repeatable), given by who runs the compiler.
+
+- **What rustc read is checked after the compilation**: `gripforge-build check-compiled` (`src/compiled.rs`) reads the
+  lists rustc writes beside each crate (`.d`) and refuses the compiled game when a file out of the project, the kits and
+  the dependencies is in one, or a variable of the machine (`env!`). This is the barrier for the Rust of a project. It does
+  not see what a build script or a procedural macro reads by itself: a kit the project brings is code, said by a warning,
+  an error with `--kits-path`. It is run by who runs cargo: a build alone does not prove what will be compiled. `--target-dir` is
+  asked, out of the project; it is accepted only with the compiled module its list names.
+  - Before the compilation, the build still says what it can read in `sources` (`include!`, `include_str!`, `env!`, the
+    assembler: `source_outside`, `source_environment`): a help to who writes the game, that a macro can get around. It
+    splits the Rust with the lexer of rustc itself (`ra-ap-rustc_lexer`, the version of rustc 1.99.0). `env` and `include`
+    stay free as names; a path of `include_str!` does not climb with `..`.
+  - The generated crate has no build script (`build = false`) nor any target found by its place; a file in its folder that
+    neither a build nor cargo writes there is refused (`crate_file_foreign`), never removed.
+
+- **A key written twice in one object is refused** (`key_duplicate`; a warning with `--lenient`), in the project, a file it
+  includes or a scene file: the last value won without a word. The validator of the format in the kits repository
+  (`project-schema --validate`) already says it.
+
+- **What a project names is written as a text, never as code** (`crates/scene-format/src/emit.rs`, the one place where an
+  id, a name, a version or a path of a project becomes Rust or TOML). With `--lenient`, an id of project that is not
+  valid went as it was into the `Cargo.toml` of the game: a line end in it could add a dependency. The names of scenes,
+  nodes and kits had the same door in the comments of the generated Rust. A valid project gives the same files, byte for byte.
 
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two
   embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's

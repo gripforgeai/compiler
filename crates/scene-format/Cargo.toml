@@ -8,7 +8,7 @@
 [package]
 name = "gripforge-scene-format"
 description = "The GripForge project file (project.gripforge) format: tolerant reading, resolution, validator, sub-scenes, lowering into game.engine documents, packing."
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.99"
 license = "MIT"
@@ -17,4 +17,4 @@ publish = false
 [dependencies]
 serde_json = { workspace = true }
 # The digest of the game's code (re-exported as sources_digest): its one copy, crates/sources-digest of this repository.
-gripforge-sources-digest = { path = "../sources-digest", version = "0.1.1" }
+gripforge-sources-digest = { path = "../sources-digest", version = "0.2.0" }

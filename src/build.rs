@@ -16,8 +16,9 @@ use crate::access::resolve;
 use crate::crate_gen::{sdk_of, write_crate, GAME_MODULE};
 use crate::json::pretty;
 use crate::project::{
-    find_kits_dir, kit_folders, project_file, project_files, read_project, BuildError,
+    project_file, project_files_in, project_kits, read_project, read_project_in, BuildError,
 };
+use crate::reach::{normalize, refused, Reach};
 use serde_json::{json, Map, Value as Json};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -32,6 +33,9 @@ pub struct BuildOptions {
     /// The folder of the kits (`<kit>/kit.api.json` and its accessor `<kit>/access/rust`), instead of the kits downloaded
     /// into the project (`kits/`, `.gripforge/kits/`): the kits of the sources, for the demos of the kits repository.
     pub kits_path: Option<PathBuf>,
+    /// Folders out of the project it may read (its included files, its scene files), given by who runs the compiler
+    /// (`--root`), never by the project; empty: its own folder only (crate::reach).
+    pub roots: Vec<PathBuf>,
     /// A kits SDK checkout the generated crate takes its SDK crates from (else git at `sdk_rev`).
     pub sdk: Option<PathBuf>,
     /// The revision of the kits SDK the generated crate takes by git.
@@ -88,15 +92,18 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     };
     let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     let t0 = Instant::now();
+    // The keys written twice, in the project and the files it includes: a build accepts no guess.
+    let mut twice = Vec::new();
     let read = (|| -> Result<_, BuildError> {
-        let project = read_project(&file, "file_not_json")?;
-        let files = project_files(&project, &dir)?;
-        let kits_dir = o.kits_path.clone().or_else(|| find_kits_dir(&dir));
-        let folders = kit_folders(kits_dir.as_deref())?;
+        let reach = Reach::with(&dir, &o.roots)?;
+        let project = read_project_in(&file, &file, "file_not_json", None, &mut twice)?;
+        let files = project_files_in(&project, &reach, &mut twice)?;
+        crate::hud::check(&reach, &file)?;
+        let folders = project_kits(o.kits_path.as_deref(), &reach)?;
         let kits: Vec<Json> = folders.iter().map(|(_, k)| k.clone()).collect();
-        Ok((project, files, kits, folders))
+        Ok((reach, project, files, kits, folders))
     })();
-    let (project, files, kits, folders) = match read {
+    let (reach, project, files, kits, folders) = match read {
         Ok(r) => r,
         Err(BuildError(i)) => return failed(vec![i], steps, Some(&file)),
     };
@@ -120,9 +127,17 @@ pub fn build(o: &BuildOptions) -> BuildResult {
         &json!({ "op": op, "project": project, "files": files, "kits": kits, "lenient": o.lenient, "targets": targets }),
     );
     steps.push(json!({ "name": if o.check { "check" } else { "check+generate" }, "ms": t0.elapsed().as_millis() as u64, "errors": answer["errors"].as_u64().unwrap_or(0), "targets": targets }));
-    let issues: Vec<Json> = answer["issues"].as_array().cloned().unwrap_or_default();
+    let mut issues: Vec<Json> = answer["issues"].as_array().cloned().unwrap_or_default();
+    let guessed = !o.lenient && !twice.is_empty();
+    if guessed {
+        for i in &mut twice {
+            i["level"] = json!("error");
+            i["promoted"] = json!(true);
+        }
+    }
+    issues.append(&mut twice);
     let mut r = failed(issues, steps, Some(&file));
-    if answer["ok"] != true {
+    if answer["ok"] != true || guessed {
         return r;
     }
     // The accessor of each kit of the built game: its lock (a build), else the kits the project installs (a check);
@@ -172,10 +187,23 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     }
 
     let out = crate::project::absolute(&o.out.clone().unwrap_or_else(|| dir.join(".build")));
+    if let Some(BuildError(i)) = written_out(o, &reach, &out) {
+        r.ok = false;
+        r.issues.push(i);
+        return r;
+    }
+    let crate_dir = crate_dir(&out, o.dev);
+    if let Some(f) = crate::crate_gen::foreign(&crate_dir) {
+        r.ok = false;
+        r.issues.push(json!({ "level": "error", "code": "crate_file_foreign", "file": f.to_string_lossy(),
+            "message": format!("{} is in the folder of the generated crate, and no build writes it: cargo could compile or run it", f.display()),
+            "fix": format!("remove {} (all of it is generated again)", crate_dir.display()) }));
+        return r;
+    }
     // The asset HUD the project brings itself (its build of webui/, its carried copy): the folder of the slot, as
     // module-kits' build of a project and dev.builder do (crate::hud).
     if !o.dev {
-        let own_hud = crate::hud::own_hud_files(&file, &out, &mut answer["game"]);
+        let own_hud = crate::hud::own_hud_files_in(&reach, &file, &out, &mut answer["game"]);
         if !own_hud.is_empty() {
             r.artifacts.insert(
                 "ownHud".into(),
@@ -192,9 +220,8 @@ pub fn build(o: &BuildOptions) -> BuildResult {
             // The development mode plays project.gripforge itself (dev.builder poses the scenes): no game.json, only
             // the crate of the game's code, in `<out>/dev/game` (the CLI compiles it: docs/sources.md).
             let sdk = sdk_of(o.sdk.as_deref(), o.sdk_rev.as_deref());
-            let dev_dir = out.join("dev/game");
             let files = write_crate(
-                &dev_dir,
+                &crate_dir,
                 project["id"].as_str().unwrap_or("game"),
                 project["version"].as_str().unwrap_or("0.1.0"),
                 &sdk,
@@ -207,7 +234,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
                 },
             )?;
             r.artifacts
-                .insert("crate".into(), json!(dev_dir.to_string_lossy()));
+                .insert("crate".into(), json!(crate_dir.to_string_lossy()));
             r.artifacts.insert("files".into(), json!(files));
             if let Some(c) = &code {
                 r.artifacts
@@ -238,7 +265,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
         let id = project["id"].as_str().unwrap_or("game");
         let version = project["version"].as_str().unwrap_or("0.1.0");
         let files = write_crate(
-            &out.join("game"),
+            &crate_dir,
             id,
             version,
             &sdk,
@@ -251,7 +278,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
             },
         )?;
         r.artifacts
-            .insert("crate".into(), json!(out.join("game").to_string_lossy()));
+            .insert("crate".into(), json!(crate_dir.to_string_lossy()));
         r.artifacts.insert("files".into(), json!(files));
         if let Some(c) = &code {
             r.artifacts.insert(
@@ -279,7 +306,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
             .compress_textures_url
             .as_deref()
             .unwrap_or(crate::textures::DEFAULT_URL);
-        let (rep, issues) = crate::textures::compress(&dir, &out, url);
+        let (rep, issues) = crate::textures::compress(&reach, &out, url);
         r.steps.push(json!({ "name": "textures", "ms": t0.elapsed().as_millis() as u64, "compressed": rep["compressed"] }));
         r.issues.extend(issues);
         r.textures = Some(rep);
@@ -290,6 +317,11 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     r
 }
 
+/// The crate a build writes in `out`: of the game, or of its code alone for the development mode (`--dev`).
+pub fn crate_dir(out: &Path, dev: bool) -> PathBuf {
+    out.join(if dev { "dev/game" } else { "game" })
+}
+
 /// `gripforge-build --resolve`: the project read as a build reads it (its included files, its scene files, the kits'
 /// kit.api.json), answered by the core's `resolve` (`{ ok, project, resolveIssues, issues }`, nothing promoted,
 /// nothing written), or `{ ok: false, issues }` with the problem of the reading.
@@ -297,10 +329,10 @@ pub fn resolved(o: &BuildOptions) -> Json {
     let read = (|| -> Result<_, BuildError> {
         let file = project_file(o.project.as_deref())?;
         let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let reach = Reach::with(&dir, &o.roots)?;
         let project = read_project(&file, "file_not_json")?;
-        let files = project_files(&project, &dir)?;
-        let kits_dir = o.kits_path.clone().or_else(|| find_kits_dir(&dir));
-        let kits: Vec<Json> = kit_folders(kits_dir.as_deref())?
+        let files = project_files_in(&project, &reach, &mut Vec::new())?;
+        let kits: Vec<Json> = project_kits(o.kits_path.as_deref(), &reach)?
             .into_iter()
             .map(|(_, k)| k)
             .collect();
@@ -312,6 +344,28 @@ pub fn resolved(o: &BuildOptions) -> Json {
         ),
         Err(BuildError(i)) => json!({ "ok": false, "issues": [i] }),
     }
+}
+
+/// A build writes in the folder of the project by default: a `.build/` the project brings, with links to elsewhere, would
+/// have it write there. The refusal, or `None`. A folder the caller gives (`--out`) is the caller's own.
+fn written_out(o: &BuildOptions, reach: &Reach, out: &Path) -> Option<BuildError> {
+    let out = &normalize(out);
+    let dir = normalize(reach.dir());
+    if !out.starts_with(&dir) {
+        return None;
+    }
+    let reach = match &o.out {
+        Some(given) if given.exists() => {
+            let roots: Vec<PathBuf> = o.roots.iter().chain([given]).cloned().collect();
+            Reach::with(reach.dir(), &roots).ok()?
+        }
+        _ => reach.clone(),
+    };
+    // The interfaces alone are never written there by a build: crate::hud checks them where it reads them.
+    let first = reach.first_out(out, &["hud"])?;
+    let at = first.strip_prefix(&dir).unwrap_or(&first);
+    let at = at.to_string_lossy().replace('\\', "/");
+    Some(refused(None, &at, &at, "leaves the folder of the project"))
 }
 
 /// The accessors found, in the steps of the report (kit, version, folder).

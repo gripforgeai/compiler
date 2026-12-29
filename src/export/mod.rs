@@ -1,0 +1,245 @@
+//! `gripforge-build export`: a project put on binaries already built. It compiles nothing. From a project folder and an
+//! SDK (the kits, the player and the export base it holds, all built), it writes one archive per target, in the format
+//! `gripforge.export/1`:
+//!
+//!   export.json        the manifest: the game, the target, the entry page, the SDK, the kits, the size and SHA-256 of
+//!                      every other file
+//!   game/game.json     the game packed (its scenes lowered, no development kit), `game/assets/` its own files, at the
+//!                      paths the project gives them
+//!   kits/              only the kits of the game: `kits/<kit>/web/`, the asset HUD they show, `kits/kit-modules.json`
+//!   web/               the page (`web/index.html`), its scripts and the web player, WebGPU and WebGL2
+//!   NOTICES.md         licences and credits
+//!
+//! The same project and the same SDK give the same bytes. [`check`] reads such an archive back: is it whole?
+//! Desktop and server targets have their place in the format ([`LATER`]) and are refused here for now.
+
+mod assets;
+pub mod check;
+pub mod cli;
+mod game;
+mod notices;
+mod sdk;
+mod twin;
+mod web;
+pub mod zip;
+
+use crate::project::BuildError;
+use serde_json::{json, Value as Json};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub const SCHEMA: &str = "gripforge.export/1";
+/// The targets this version writes.
+pub const TARGETS: &[&str] = &["web"];
+/// The targets the format names and no version writes yet: `bin/<target>/` and `server/` are theirs.
+pub const LATER: &[&str] = &[
+    "linux-x86_64",
+    "windows-x86_64",
+    "macos-x86_64",
+    "macos-arm64",
+    "server-linux-x86_64",
+];
+/// The manifest of an archive.
+pub const MANIFEST: &str = "export.json";
+/// The page an archive for the web opens on.
+pub const WEB_ENTRY: &str = "web/index.html";
+/// The file a Git LFS pointer starts like.
+pub const LFS: &[u8] = b"version https://git-lfs.github.com/spec/";
+
+/// What an export is asked.
+#[derive(Debug, Default, Clone)]
+pub struct ExportOptions {
+    pub project: Option<PathBuf>,
+    /// The folder the archives are written in; default `<project>/.build/export`.
+    pub out: Option<PathBuf>,
+    /// The SDK; default: the one this binary is in (`<sdk>/bin/gripforge-build`).
+    pub sdk: Option<PathBuf>,
+    pub targets: Vec<String>,
+    /// The version of the game; without it `meta.version` of the project, else 0.1.0.
+    pub version: Option<String>,
+    /// The commit of the project, written in the manifest when it is given.
+    pub commit: Option<String>,
+    /// The folder of the compiled code of the game (its kit-modules.json); default `<project>/.build/dev/web`.
+    pub game_module: Option<PathBuf>,
+    /// Also writes the content of each archive in `<out>/<target>/`.
+    pub folder: bool,
+    /// Also carries the builds for a memory shared between threads (the page must then be served isolated).
+    pub shared_memory: bool,
+    pub lenient: bool,
+}
+
+/// What an export made.
+#[derive(Debug, Default)]
+pub struct ExportResult {
+    pub ok: bool,
+    pub issues: Vec<Json>,
+    /// One per target: `{ target, file, bytes, sha256, files, unpacked }`.
+    pub archives: Vec<Json>,
+}
+
+/// The files of an archive, by path: written in this order.
+pub(crate) type Files = BTreeMap<String, Vec<u8>>;
+
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub(crate) fn issue(code: &str, file: Option<&Path>, message: String, fix: &str) -> Json {
+    BuildError::new(code, file, message, fix).0
+}
+
+/// The SDK this binary was delivered in: `<sdk>/bin/gripforge-build` beside `<sdk>/sdk.json`.
+fn own_sdk() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let root = exe.parent()?.parent()?.to_path_buf();
+    root.join("sdk.json").is_file().then_some(root)
+}
+
+/// The manifest of an archive over its `files` (export.json left out: it cannot hold its own hash).
+pub(crate) fn manifest(head: Json, files: &Files) -> Json {
+    let mut m = head;
+    let bytes: u64 = files.values().map(|b| b.len() as u64).sum();
+    m["size"] = json!({ "files": files.len(), "bytes": bytes });
+    m["files"] = files
+        .iter()
+        .map(|(path, b)| json!({ "path": path, "size": b.len(), "sha256": sha256(b) }))
+        .collect();
+    m
+}
+
+/// A file name part of the archive's name: letters, digits, `.`, `_`, `-`.
+fn slug(s: &str) -> String {
+    let t: String = s
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let t = t.trim_matches(['.', '-']).to_string();
+    if t.is_empty() {
+        "game".into()
+    } else {
+        t
+    }
+}
+
+/// Exports a project.
+pub fn export(o: &ExportOptions) -> ExportResult {
+    let mut r = ExportResult::default();
+    let targets = if o.targets.is_empty() {
+        vec!["web".to_string()]
+    } else {
+        o.targets.clone()
+    };
+    for t in &targets {
+        if LATER.contains(&t.as_str()) {
+            r.issues.push(issue(
+                "target_not_ready",
+                None,
+                format!("the target {t} has its place in {SCHEMA}, and this version does not write it yet"),
+                "export for web",
+            ));
+        } else if !TARGETS.contains(&t.as_str()) {
+            r.issues.push(issue(
+                "target_unknown",
+                None,
+                format!("{t} is not a target of an export"),
+                "export for web",
+            ));
+        }
+    }
+    let Some(root) = o.sdk.clone().or_else(own_sdk) else {
+        r.issues.push(issue(
+            "sdk_missing",
+            None,
+            "an export takes the kits and the player already built of an SDK, and none was given".into(),
+            "run the gripforge-build of the SDK (<sdk>/bin/gripforge-build), or give --sdk <folder of the SDK>",
+        ));
+        return r;
+    };
+    if !r.issues.is_empty() {
+        return r;
+    }
+    let made = (|| {
+        let mut sdk = sdk::Sdk::open(&crate::project::absolute(&root))?;
+        sdk.shared = o.shared_memory;
+        let game = game::read(o, &sdk)?;
+        r.issues.extend(game.warnings.iter().cloned());
+        let files = web::assemble(&game, &sdk, o)?;
+        Ok::<_, Vec<Json>>((game, files))
+    })();
+    let (game, files) = match made {
+        Ok(x) => x,
+        Err(issues) => {
+            r.issues.extend(issues);
+            return r;
+        }
+    };
+    let out = crate::project::absolute(
+        &o.out
+            .clone()
+            .unwrap_or_else(|| game.dir.join(".build/export")),
+    );
+    // Its own `.build/` may be a link to elsewhere: never written through. A folder given by --out is the caller's.
+    if o.out.is_none() && crate::reach::Reach::project(&game.dir).at(&out).is_err() {
+        r.issues
+            .push(assets::refused(&out, "it goes through a link".into()));
+        return r;
+    }
+    let name = format!("{}-{}-web.zip", slug(&game.id), slug(&game.version));
+    match write(&out, &name, &files, o.folder) {
+        Ok(a) => {
+            r.archives.push(a);
+            r.ok = true;
+        }
+        Err(e) => r.issues.push(issue(
+            "write_failed",
+            Some(&out),
+            format!("the export cannot be written: {e}"),
+            "check the folder given by --out, its rights and the free space",
+        )),
+    }
+    r
+}
+
+fn write(out: &Path, name: &str, files: &Files, folder: bool) -> std::io::Result<Json> {
+    std::fs::create_dir_all(out)?;
+    let bytes = zip::write(files)?;
+    // Written beside then renamed: a stopped export never leaves half an archive under its name.
+    let part = out.join(format!("{name}.part"));
+    std::fs::write(&part, &bytes)?;
+    std::fs::rename(&part, out.join(name))?;
+    let mut a = json!({ "target": "web", "file": out.join(name).to_string_lossy(), "bytes": bytes.len(),
+        "sha256": sha256(&bytes), "files": files.len(), "unpacked": files.values().map(|b| b.len() as u64).sum::<u64>() });
+    if folder {
+        let dir = out.join("web");
+        // Only a folder an export wrote is replaced.
+        if dir.exists() {
+            if !dir.join(MANIFEST).is_file() {
+                return Err(std::io::Error::other(format!(
+                    "{} is there and is no export: nothing was removed",
+                    dir.display()
+                )));
+            }
+            std::fs::remove_dir_all(&dir)?;
+        }
+        for (path, b) in files {
+            let f = dir.join(path);
+            if let Some(d) = f.parent() {
+                std::fs::create_dir_all(d)?;
+            }
+            std::fs::write(f, b)?;
+        }
+        a["folder"] = json!(dir.to_string_lossy());
+    }
+    Ok(a)
+}

@@ -257,6 +257,37 @@ pub fn parse(text: &str) -> Result<Span, String> {
     p.value()
 }
 
+/// The keys written twice in one object of a JSON text with comments, each by its place (`data.scenes[0].id`): the
+/// readers keep the last value without a word, so what the first one said is lost. Empty when the text is not JSON.
+pub fn duplicate_keys(text: &str) -> Vec<String> {
+    fn walk(v: &Span, at: &str, out: &mut Vec<String>) {
+        match &v.kind {
+            Kind::Object(members) => {
+                let mut seen = std::collections::BTreeSet::new();
+                for (k, x) in members {
+                    let sep = if at.is_empty() { "" } else { "." };
+                    let here = format!("{at}{sep}{k}");
+                    if !seen.insert(k) {
+                        out.push(here.clone());
+                    }
+                    walk(x, &here, out);
+                }
+            }
+            Kind::Array(items) => {
+                for (i, x) in items.iter().enumerate() {
+                    walk(x, &format!("{at}[{i}]"), out);
+                }
+            }
+            Kind::Scalar => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(root) = parse(text) {
+        walk(&root, "", &mut out);
+    }
+    out
+}
+
 /// The value at `path`, or `None`.
 pub fn find<'a>(root: &'a Span, path: &[Seg]) -> Option<&'a Span> {
     let mut v = root;

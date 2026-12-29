@@ -554,3 +554,61 @@ fn a_project_with_comments_passes_check() {
     assert_ne!(code, 0, "a trailing comma is not accepted");
     assert!(err.contains("line 2"), "{err}");
 }
+
+/// A key written twice in one object: the reader keeps the last one, so the build would guess (`key_duplicate`).
+#[test]
+fn a_key_written_twice_is_refused_and_a_warning_when_lenient() {
+    let d = std::env::temp_dir().join(format!("gfc-twice-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let room = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/room");
+    let text = std::fs::read_to_string(room.join("project.gripforge")).unwrap();
+    let text = text.replacen(
+        '{',
+        "{ // \"id\": \"x\", \"id\": \"y\"\n\"includes\": [{ \"file\": \"part.gripforge\", \"as\": \"p\", \"as\": \"q\" }],",
+        1,
+    );
+    std::fs::write(d.join("project.gripforge"), text).unwrap();
+    std::fs::write(
+        d.join("part.gripforge"),
+        "{ \"variables\": { \"a\": 1, \"\\u0061\": 2 } }",
+    )
+    .unwrap();
+    let asked = |lenient| {
+        build(&BuildOptions {
+            project: Some(d.clone()),
+            kits_path: Some(room.join("kits")),
+            check: true,
+            lenient,
+            ..Default::default()
+        })
+    };
+    for (lenient, level) in [(false, "error"), (true, "warning")] {
+        let r = asked(lenient);
+        assert_eq!(r.ok, lenient, "{:?}", r.issues);
+        let said: Vec<_> = r
+            .issues
+            .iter()
+            .filter(|i| i["code"] == "key_duplicate" && i["level"] == level)
+            .map(|i| (i["file"].as_str(), i["field"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (None, "includes[0].as"),
+                (Some("part.gripforge"), "variables.a")
+            ],
+            "{:?}",
+            r.issues
+        );
+    }
+}
+
+/// `--sdk sdk`, given from the folder of the caller, is written whole: cargo reads a path from the folder of the crate.
+#[test]
+fn a_relative_sdk_is_written_whole_in_the_crate() {
+    let sdk = gripforge_compiler::crate_gen::sdk_of(Some(std::path::Path::new("sdk")), None);
+    let toml = gripforge_compiler::crate_gen::cargo_toml("game", "1.0.0", &sdk, "");
+    let here = std::env::current_dir().unwrap().join("sdk/kit-guest");
+    assert!(toml.contains(here.to_str().unwrap()), "{toml}");
+}

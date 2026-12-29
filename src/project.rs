@@ -1,8 +1,11 @@
 //! What the compiler reads from the disk: the project file (`project.gripforge`, or the only `*.gripforge` of a
 //! folder), the `.gripforge` files it includes (`includes`, read as the development mode reads them), the scene files
 //! it still names (sub-scenes carried in `data.scene_files` need none), and the catalog of the kits (every `kits/<kit>/kit.api.json`). The core
-//! ([`crate::core`]) never touches the disk: it gets all of it in one request.
+//! ([`crate::core`]) never touches the disk: it gets all of it in one request. Every path the project gives goes through
+//! [`crate::reach`]: a project reads its own folder, and the folders its caller gives.
 
+use crate::reach::{refused, shape_error, Reach};
+use gripforge_scene_format::include;
 use serde_json::{json, Map, Value as Json};
 use std::path::{Path, PathBuf};
 
@@ -29,8 +32,18 @@ impl BuildError {
     }
 }
 
-/// The project file a path names: the file, or in a folder `project.gripforge`, else its only `*.gripforge`.
+/// The project file a path names: the file, or in a folder `project.gripforge`, else its only `*.gripforge`. Refused
+/// when it is a link out of its folder: the project is what its folder holds.
 pub fn project_file(path: Option<&Path>) -> Result<PathBuf, BuildError> {
+    let file = named_file(path)?;
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    match Reach::project(file.parent().unwrap_or(Path::new("."))).at(&file) {
+        Ok(_) => Ok(file),
+        Err(why) => Err(refused(None, &name, &name, why)),
+    }
+}
+
+fn named_file(path: Option<&Path>) -> Result<PathBuf, BuildError> {
     let p = absolute(path.unwrap_or(Path::new(".")));
     if !p.exists() {
         return Err(BuildError::new(
@@ -88,25 +101,52 @@ pub fn absolute(p: &Path) -> PathBuf {
 
 /// A JSON file (a kit's kit.api.json), or a build error that says where it is not JSON (line and column).
 pub fn read_json(file: &Path, code: &str) -> Result<Json, BuildError> {
-    parsed(file, code, serde_json::from_str(&read_text(file, code)?))
+    parsed(
+        file,
+        code,
+        serde_json::from_str(&read_text(file, file, code)?),
+    )
 }
 
 /// A project file, a file it includes or a scene file it names: JSON with comments, read by the format's one reader
 /// (`gripforge_scene_format::parse_project`), or a build error that says where it is not (line and column).
 pub fn read_project(file: &Path, code: &str) -> Result<Json, BuildError> {
-    parsed(
-        file,
-        code,
-        gripforge_scene_format::parse_project(&read_text(file, code)?),
-    )
+    read_project_in(file, file, code, None, &mut Vec::new())
 }
 
-fn read_text(file: &Path, code: &str) -> Result<String, BuildError> {
+/// [`read_project`], the file said `shown` in an error; its keys written twice go in `said`, `named` the file they are
+/// in (`None`: the project file).
+pub fn read_project_in(
+    file: &Path,
+    shown: &Path,
+    code: &str,
+    named: Option<&str>,
+    said: &mut Vec<Json>,
+) -> Result<Json, BuildError> {
+    let text = read_text(file, shown, code)?;
+    let v = parsed(shown, code, gripforge_scene_format::parse_project(&text))?;
+    for field in gripforge_scene_format::jsontext::duplicate_keys(&text) {
+        let mut i = json!({ "level": "warning", "code": "key_duplicate" });
+        if let Some(f) = named {
+            i["file"] = json!(f);
+        }
+        i["message"] = json!(format!(
+            "{field} is written twice in the same object: only the last one is read"
+        ));
+        i["field"] = json!(field);
+        i["fix"] = json!("keep one of the two");
+        said.push(i);
+    }
+    Ok(v)
+}
+
+/// The text of `file`, said `shown` when it cannot be read.
+fn read_text(file: &Path, shown: &Path, code: &str) -> Result<String, BuildError> {
     std::fs::read_to_string(file).map_err(|e| {
         BuildError::new(
             code,
-            Some(file),
-            format!("{} cannot be read: {e}", file.display()),
+            Some(shown),
+            format!("{} cannot be read: {e}", shown.display()),
             "check the path and its rights",
         )
     })
@@ -132,12 +172,17 @@ fn parsed(file: &Path, code: &str, r: serde_json::Result<Json>) -> Result<Json, 
 /// core/scene-format (`include::resolve_with_files`) called again with the files it says `missing`, until it asks for
 /// nothing new, as the development mode calls it (devGame, core/gateway-web/dev-project.mjs `resolveProject` of the
 /// kits repository). A path from a root alias (`#tests/…`) is read from the root (`path::on_disk`). A file that is not
-/// there is left out: the resolution says `include_missing` with the entry.
-pub fn included_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, BuildError> {
+/// there is left out: the resolution says `include_missing` with the entry. A path out of reach is refused.
+pub fn included_files(
+    project: &Json,
+    reach: &Reach,
+    said: &mut Vec<Json>,
+) -> Result<Map<String, Json>, BuildError> {
     let mut files = Map::new();
     let mut tried = std::collections::BTreeSet::new();
+    check_written("", project)?;
     loop {
-        let out = gripforge_scene_format::include::resolve_with_files(project, &files);
+        let out = include::resolve_with_files(project, &files);
         let ask: Vec<String> = out["missing"]
             .as_array()
             .into_iter()
@@ -150,10 +195,9 @@ pub fn included_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, B
             return Ok(files);
         }
         for m in ask {
-            // A root alias (#tests/…) from the root of the repository or project, as every reader of a disk.
-            let file = gripforge_scene_format::path::on_disk(dir, &m);
-            if file.exists() {
-                files.insert(m.clone(), read_project(&file, "file_not_json")?);
+            if let Some(v) = read_named(project, &files, reach, &m, said)? {
+                check_written(&m, &v)?;
+                files.insert(m.clone(), v);
             }
             tried.insert(m);
         }
@@ -161,12 +205,23 @@ pub fn included_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, B
 }
 
 /// Every file a build reads beside the project: its included files ([`included_files`]), then the scene files the
-/// project resolved names ([`scene_files`]).
+/// project resolved names ([`scene_files`]). `dir`, the folder of the project, is all it may read;
+/// [`project_files_in`] takes the folders the caller gives.
 pub fn project_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, BuildError> {
-    let mut files = included_files(project, dir)?;
+    project_files_in(project, &Reach::project(dir), &mut Vec::new())
+}
+
+/// [`project_files`], within `reach`; the keys written twice in these files go in `said`.
+pub fn project_files_in(
+    project: &Json,
+    reach: &Reach,
+    said: &mut Vec<Json>,
+) -> Result<Map<String, Json>, BuildError> {
+    let mut files = included_files(project, reach, said)?;
     let read = |p: &str| files.get(p).cloned();
-    let (resolved, _) = gripforge_scene_format::include::resolve_project(project, &read);
-    for (k, v) in scene_files(&resolved, dir)? {
+    let (resolved, _) = include::resolve_project(project, &read);
+    let scenes = scene_files_in(project, &resolved, &files, reach, said)?;
+    for (k, v) in scenes {
         files.entry(k).or_insert(v);
     }
     Ok(files)
@@ -174,6 +229,19 @@ pub fn project_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, Bu
 
 /// The scene files a project still names (`data.scenes[].file`, scene nodes' `scene`), read from beside it.
 pub fn scene_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, BuildError> {
+    let reach = Reach::project(dir);
+    scene_files_in(project, project, &Map::new(), &reach, &mut Vec::new())
+}
+
+/// The scene files `project` names once its includes are resolved. `written` and `included`: the files as written, to
+/// say where a refused path is.
+fn scene_files_in(
+    written: &Json,
+    project: &Json,
+    included: &Map<String, Json>,
+    reach: &Reach,
+    said: &mut Vec<Json>,
+) -> Result<Map<String, Json>, BuildError> {
     let mut files = Map::new();
     let carried = project
         .pointer("/data/scene_files")
@@ -194,19 +262,107 @@ pub fn scene_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, Buil
     for v in carried.values() {
         walk(v, &mut todo);
     }
+    let mut known = included.clone();
     while let Some(path) = todo.pop() {
         if files.contains_key(&path) || carried.contains_key(&path) {
             continue;
         }
-        let file = gripforge_scene_format::path::on_disk(dir, &path);
-        if !file.exists() {
+        let Some(v) = read_named(written, &known, reach, &path, said)? else {
             continue; // the core says scene_file_missing, with the node that names it
-        }
-        let v = read_project(&file, "file_not_json")?;
+        };
         walk(&v, &mut todo);
+        known.insert(path.clone(), v.clone());
         files.insert(path, v);
     }
     Ok(files)
+}
+
+/// The file at `path`, asked for by the project or by one of the `files` read for it: `None` when it is not there.
+fn read_named(
+    project: &Json,
+    files: &Map<String, Json>,
+    reach: &Reach,
+    path: &str,
+    said: &mut Vec<Json>,
+) -> Result<Option<Json>, BuildError> {
+    match reach.declared(path) {
+        Ok(None) => Ok(None),
+        Ok(Some(real)) => {
+            // Said as the project names it, read where it really is.
+            let shown = gripforge_scene_format::path::on_disk(reach.dir(), path);
+            read_project_in(&real, &shown, "file_not_json", Some(path), said).map(Some)
+        }
+        Err(why) => {
+            let all =
+                std::iter::once(("", project)).chain(files.iter().map(|(k, v)| (k.as_str(), v)));
+            for (at, doc) in all {
+                let named = written_paths(doc)
+                    .into_iter()
+                    .find(|(_, w)| w == path || include::join(include::dir_of(at), w) == path);
+                if let Some((field, w)) = named {
+                    return Err(refused(some(at), &field, &w, why));
+                }
+            }
+            Err(refused(None, "data.scenes", path, why))
+        }
+    }
+}
+
+/// The key of a file read for the project, `None` for the project itself.
+fn some(at: &str) -> Option<&str> {
+    (!at.is_empty()).then_some(at)
+}
+
+/// The text of every path a document gives to a file to read, before the resolution joins it to a folder (`/etc/x`
+/// becomes `etc/x` there). The instanced scenes are left to [`Reach::declared`]: they are read as written.
+fn check_written(at: &str, doc: &Json) -> Result<(), BuildError> {
+    for (field, w) in written_paths(doc) {
+        if !field.ends_with(".scene") && !w.is_empty() {
+            if let Some(why) = shape_error(&w) {
+                return Err(refused(some(at), &field, &w, why));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The files a document names to be read, `(field, path)`: `includes[].file`, `data.scenes[].file`, and the `scene` of
+/// the nodes, wherever they are.
+fn written_paths(doc: &Json) -> Vec<(String, String)> {
+    fn nodes(v: &Json, at: &str, out: &mut Vec<(String, String)>) {
+        match v {
+            Json::Array(a) => a
+                .iter()
+                .enumerate()
+                .for_each(|(i, x)| nodes(x, &format!("{at}[{i}]"), out)),
+            Json::Object(o) => {
+                if o.get("type").and_then(Json::as_str) == Some("scene") {
+                    if let Some(s) = o.get("scene").and_then(Json::as_str) {
+                        out.push((format!("{at}.scene"), s.to_string()));
+                    }
+                }
+                for (k, x) in o {
+                    let sep = if at.is_empty() { "" } else { "." };
+                    nodes(x, &format!("{at}{sep}{k}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for (list, at) in [
+        (doc.get("includes"), "includes"),
+        (doc.pointer("/data/scenes"), "data.scenes"),
+    ] {
+        let entries = list.and_then(Json::as_array).into_iter().flatten();
+        for (i, e) in entries.enumerate() {
+            if let Some(f) = e.get("file").and_then(Json::as_str) {
+                out.push((format!("{at}[{i}].file"), f.to_string()));
+            }
+        }
+    }
+    nodes(doc, "", &mut out);
+    out
 }
 
 /// Every `scene` of a node of type `scene` under `v`, in the order met (pushed so that the first is read first).
@@ -250,6 +406,39 @@ pub fn find_kits_dir(from: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// The kits of a build: the folder the caller gives (`--kits-path`), else the one found from the project
+/// ([`find_kits_dir`]). The kits the project brings stay in reach, with everything their accessor holds: it is compiled
+/// into the game. A folder the caller gives, or a workspace above the project, is not the project's to choose.
+pub fn project_kits(
+    given: Option<&Path>,
+    reach: &Reach,
+) -> Result<Vec<(PathBuf, Json)>, BuildError> {
+    if let Some(k) = given {
+        return kit_folders(Some(k));
+    }
+    let found = find_kits_dir(reach.dir());
+    if let Some(k) = found.as_deref().filter(|k| k.starts_with(reach.dir())) {
+        let mut kits: Vec<PathBuf> = std::fs::read_dir(k)
+            .map(|d| d.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        kits.sort();
+        for kit in kits {
+            let out = [
+                kit.join("kit.api.json"),
+                kit.join(crate::access::ACCESS_DIR),
+            ]
+            .iter()
+            .find_map(|p| reach.first_out(p, &["target"]));
+            if let Some(out) = out {
+                let at = out.strip_prefix(reach.dir()).unwrap_or(&out);
+                let at = at.to_string_lossy().replace('\\', "/");
+                return Err(refused(None, &at, &at, "leaves the folder of the project"));
+            }
+        }
+    }
+    kit_folders(found.as_deref())
 }
 
 /// The kit.api.json of every kit of a folder (`<dir>/<any folder>/kit.api.json`), sorted by folder.

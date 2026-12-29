@@ -102,7 +102,8 @@ nothing is written.
 | Code | When |
 |---|---|
 | `sources_invalid` | `sources` is not a list of strings |
-| `source_outside` | an absolute path, a drive, a `\`, a `..`, or a link that leads out of the project |
+| `source_outside` | an absolute path, a drive, a `\`, a `..`, or a link that leads out of the project; or a source that makes the compiler read out of it (`include!`, `include_str!`, `include_bytes!`), by a path that climbs with `..` or is not one plain string, or by the assembler |
+| `source_environment` | the code reads a variable of the machine that compiles (`env!`, `option_env!`); only `CARGO_PKG_...` is let through |
 | `source_not_rust` | a file that is not `.rs` |
 | `source_duplicate` | the same file twice (also through `./` or a link), or two files whose names make the same module |
 | `source_missing` | the file is not there |
@@ -113,6 +114,10 @@ nothing is written.
 | `sources_module_ambiguous` | several do (named) |
 | `source_undeclared` (warning) | a `.rs` beside the project that `sources` does not list: not compiled |
 | `dev_without_sources` | `--dev` on a project that declares no `sources`: nothing to compile |
+
+`source_outside` and `source_environment` are read in the text of the code, to say early what is wrong; a macro can get
+around them. After cargo, `gripforge-build check-compiled` judges what rustc did read
+([README](../README.md#compiling-a-project-received-from-someone-else)).
 
 ## See also
 

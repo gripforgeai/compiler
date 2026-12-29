@@ -9,9 +9,11 @@
 //! A GLB that already declares `KHR_texture_basisu` is left alone. A failure (network, server, `applied:false`) is a
 //! warning (`textures_*`): the build goes on without the copy.
 
+use crate::reach::Reach;
 use base64::Engine;
 use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -19,36 +21,60 @@ pub const DEFAULT_URL: &str = "https://gripforge.ai/api/v1/public/textures/compr
 /// The route refuses more (413): not even sent.
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
-/// The GLB of a project folder (without the build folders, hidden folders and the copies already made).
-pub fn find_glbs(dir: &Path, skip: &Path) -> Vec<PathBuf> {
-    fn walk(d: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
+/// The GLB of a project folder (without the build folders, hidden folders and the copies already made), and the ones a
+/// link takes out of reach (a file, or a whole folder): never read, so never sent.
+pub fn find_glbs(reach: &Reach, skip: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    struct Walk<'a> {
+        reach: &'a Reach,
+        skip: &'a Path,
+        seen: BTreeSet<PathBuf>,
+        found: Vec<PathBuf>,
+        out: Vec<PathBuf>,
+    }
+    fn walk(w: &mut Walk, d: &Path) {
         let Ok(rd) = std::fs::read_dir(d) else { return };
         let mut es: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         es.sort();
         for p in es {
             let name = p
                 .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
+                .map(|n| n.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
             if p.is_dir() {
                 if name.starts_with('.')
                     || name == "target"
                     || name == "node_modules"
-                    || p.starts_with(skip)
+                    || p.starts_with(w.skip)
                 {
                     continue;
                 }
-                walk(&p, skip, out);
-            } else if name.to_lowercase().ends_with(".glb")
-                && !name.to_lowercase().ends_with(".ktx2.glb")
-            {
-                out.push(p);
+                match w.reach.at(&p) {
+                    Ok(Some(real)) => {
+                        // Once each, whatever the links that lead to it.
+                        if w.seen.insert(real) {
+                            walk(w, &p);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => w.out.push(p),
+                }
+            } else if name.ends_with(".glb") && !name.ends_with(".ktx2.glb") {
+                match w.reach.at(&p) {
+                    Ok(_) => w.found.push(p),
+                    Err(_) => w.out.push(p),
+                }
             }
         }
     }
-    let mut v = Vec::new();
-    walk(dir, skip, &mut v);
-    v
+    let mut w = Walk {
+        reach,
+        skip,
+        seen: BTreeSet::new(),
+        found: Vec::new(),
+        out: Vec::new(),
+    };
+    walk(&mut w, reach.dir());
+    (w.found, w.out)
 }
 
 /// Does the JSON chunk of this GLB name `KHR_texture_basisu` (used or required)?
@@ -114,12 +140,23 @@ fn call(url: &str, glb: &[u8]) -> Result<Json, String> {
 }
 
 /// Compresses what is missing. Answers the report (`gripforge.texture-compress/1`) and the warnings.
-pub fn compress(project_dir: &Path, out: &Path, url: &str) -> (Json, Vec<Json>) {
+pub fn compress(reach: &Reach, out: &Path, url: &str) -> (Json, Vec<Json>) {
+    let project_dir = reach.dir();
     let tex = out.join("textures");
     let cache = tex.join(".cache");
     let (mut files, mut issues) = (Vec::new(), Vec::new());
     let (mut fb, mut fa, mut gb, mut ga) = (0u64, 0u64, 0u64, 0u64);
-    for p in find_glbs(project_dir, out) {
+    let (found, left) = find_glbs(reach, out);
+    for p in left {
+        let rel = p.strip_prefix(project_dir).unwrap_or(&p).display();
+        issues.push(warn(
+            crate::reach::REFUSED,
+            &p,
+            format!("{rel} is a link out of the project: it is not read, nor sent"),
+            "put the file itself in the project",
+        ));
+    }
+    for p in found {
         let rel = p
             .strip_prefix(project_dir)
             .unwrap_or(&p)

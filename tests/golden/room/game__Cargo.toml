@@ -6,6 +6,12 @@ name = "gripforge-game-dev-builder-room"
 version = "0.1.0"
 edition = "2021"
 publish = false
+# What is written here is all there is to compile: no build script, no other target found by its place.
+build = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
 
 [lib]
 name = "gfkit_game_main"
@@ -19,8 +25,8 @@ common-memory = ["gripforge-kit-guest/common-memory"]
 
 [dependencies]
 serde_json = "1"
-gripforge-kit-guest = { git = "https://github.com/gripforgeai/compiler", tag = "v0.1.1" }
-gripforge-kit-access = { git = "https://github.com/gripforgeai/compiler", tag = "v0.1.1", features = ["guest"] }
+gripforge-kit-guest = { git = "https://github.com/gripforgeai/compiler", tag = "v0.2.0" }
+gripforge-kit-access = { git = "https://github.com/gripforgeai/compiler", tag = "v0.2.0", features = ["guest"] }
 # The accessor of each kit, shipped in the kit's folder at the kit's version (gripforge-build never writes one).
 gripforge-kit-access-game-engine = { path = "../../kits/game_engine/access/rust", version = "=1.24.1" }
 gripforge-kit-access-core-scene = { path = "../../kits/core_scene/access/rust", version = "=1.1.0" }
@@ -30,7 +36,7 @@ gripforge-kit-access-core-camera = { path = "../../kits/core_camera/access/rust"
 
 # The accessors ask for gripforge-kit-access by version: it is the SDK's, the same crate as above.
 [patch.crates-io]
-gripforge-kit-access = { git = "https://github.com/gripforgeai/compiler", tag = "v0.1.1" }
+gripforge-kit-access = { git = "https://github.com/gripforgeai/compiler", tag = "v0.2.0" }
 
 # Its own workspace: never a member of the SDK's or of the game's folder.
 [workspace]

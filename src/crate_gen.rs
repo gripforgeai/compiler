@@ -19,6 +19,7 @@
 use crate::access::{relative, Access};
 use crate::json::pretty;
 use crate::sources::GameCode;
+use gripforge_scene_format::emit::{comment, rust_string, toml_string, word};
 use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
 
@@ -50,7 +51,8 @@ pub struct Sdk {
 pub fn sdk_of(path: Option<&Path>, rev: Option<&str>) -> Sdk {
     match path {
         Some(p) => Sdk {
-            path: Some(p.to_path_buf()),
+            // Written in a Cargo.toml, where a relative path would be read from the folder of the crate.
+            path: Some(crate::project::absolute(p)),
             git: SDK_GIT.into(),
             rev: String::new(),
             toolchain: std::fs::read_to_string(p.join("rust-toolchain.toml")).ok(),
@@ -97,7 +99,7 @@ fn dep(sdk: &Sdk, krate: &str, dir: &str, extra: &str) -> String {
     match &sdk.path {
         Some(p) => format!(
             "{krate} = {{ path = {}{extra} }}",
-            Json::String(sdk_dir(p, dir).to_string_lossy().into_owned())
+            toml_string(&sdk_dir(p, dir).to_string_lossy())
         ),
         None => {
             let pin = if is_tag(&sdk.rev) {
@@ -109,8 +111,8 @@ fn dep(sdk: &Sdk, krate: &str, dir: &str, extra: &str) -> String {
             };
             format!(
                 "{krate} = {{ git = {}, {pin} = {}{extra} }}",
-                Json::String(sdk.git.clone()),
-                Json::String(sdk.rev.clone())
+                toml_string(&sdk.git),
+                toml_string(&sdk.rev)
             )
         }
     }
@@ -128,8 +130,8 @@ pub fn access_deps(crate_dir: &Path, accessors: &[Access]) -> String {
             format!(
                 "{} = {{ path = {}, version = {} }}\n",
                 f.krate,
-                Json::String(path),
-                Json::String(format!("={}", f.version))
+                toml_string(&path),
+                toml_string(&format!("={}", f.version))
             )
         })
         .collect()
@@ -139,13 +141,19 @@ pub fn access_deps(crate_dir: &Path, accessors: &[Access]) -> String {
 pub fn cargo_toml(project_id: &str, version: &str, sdk: &Sdk, accessors: &str) -> String {
     format!(
         r#"{header}
-# The game's own module ({GAME_MODULE}) of the project {project_id}: its scenes posed by compiled code, its kits called
+# The game's own module ({GAME_MODULE}) of the project {project}: its scenes posed by compiled code, its kits called
 # through their accessors (one crate per kit, in the kit's folder), never linked.
 [package]
 name = "gripforge-game-{name}"
 version = {version}
 edition = "2021"
 publish = false
+# What is written here is all there is to compile: no build script, no other target found by its place.
+build = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
 
 [lib]
 name = "{LIBRARY}"
@@ -181,8 +189,9 @@ lto = "thin"
 strip = true
 "#,
         header = HEADER.replacen("//", "#", 1),
-        name = project_id.replace('_', "-"),
-        version = Json::String(version.into()),
+        project = comment(project_id),
+        name = word(project_id, '-').replace('_', "-"),
+        version = toml_string(version),
         guest = dep(sdk, "gripforge-kit-guest", "kit-guest", ""),
         accessor = dep(
             sdk,
@@ -209,11 +218,11 @@ pub fn digest_rs(src: &Path, c: &GameCode) -> String {
         .map(|f| {
             format!(
                 "    ({}, include_bytes!({})),\n",
-                Json::String(
-                    gripforge_scene_format::sources::normal(&f.declared)
+                rust_string(
+                    &gripforge_scene_format::sources::normal(&f.declared)
                         .unwrap_or_else(|| f.declared.clone())
                 ),
-                Json::String(relative(src, &f.file).to_string_lossy().replace('\\', "/"))
+                rust_string(&relative(src, &f.file).to_string_lossy().replace('\\', "/"))
             )
         })
         .collect();
@@ -241,7 +250,7 @@ pub fn lib_rs(src: &Path, code: Option<&GameCode>, dev: bool) -> String {
             for f in &c.sources {
                 out.push_str(&format!(
                     "#[path = {}]\npub mod {};\n",
-                    Json::String(relative(src, &f.file).to_string_lossy().replace('\\', "/")),
+                    rust_string(&relative(src, &f.file).to_string_lossy().replace('\\', "/")),
                     f.module
                 ));
             }
@@ -324,7 +333,7 @@ impl KitModule for Game {{
     }}
 }}
 "#,
-        id = Json::String(GAME_MODULE.into())
+        id = rust_string(GAME_MODULE)
     )
 }
 
@@ -452,7 +461,7 @@ impl KitModule for Game {{
     }}
 }}
 "#,
-        id = Json::String(GAME_MODULE.into()),
+        id = rust_string(GAME_MODULE),
         path = c.entry_path(),
     )
 }
@@ -544,7 +553,40 @@ pub struct Code<'a> {
     pub dev: bool,
 }
 
-/// Writes the crate. The folder `src/init_scene` is emptied first: a scene removed from the project leaves no file.
+/// Every file this module may write in the crate, beside `src/init_scene/`.
+const WRITTEN: &[&str] = &[
+    "Cargo.toml",
+    "kit.api.json",
+    "module.json",
+    "rust-toolchain.toml",
+    "src/init_scene.rs",
+    "src/lib.rs",
+    "src/module.rs",
+    "src/sources_digest.rs",
+];
+
+/// The first thing in the folder of the crate that neither a build ([`WRITTEN`]) nor cargo (`Cargo.lock`, `target/`)
+/// puts there: a `build.rs`, a `.cargo/`, brought by the project. Said, never removed: `--out` may name a folder of
+/// the caller.
+pub fn foreign(dir: &Path) -> Option<PathBuf> {
+    let inside = |d: &Path| {
+        let mut all: Vec<PathBuf> = std::fs::read_dir(d)
+            .map(|r| r.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        all.sort();
+        all
+    };
+    let (src, scenes) = (dir.join("src"), dir.join("src/init_scene"));
+    let mut all = inside(dir);
+    all.extend(inside(&src));
+    all.into_iter().find(|p| {
+        let folder = *p == src || *p == scenes || *p == dir.join("target");
+        let file = *p == dir.join("Cargo.lock") || WRITTEN.iter().any(|w| *p == dir.join(w));
+        !(folder && p.is_dir() || file && p.is_file())
+    })
+}
+
+/// Writes the crate. What a former build wrote goes first: a scene removed from the project leaves no file.
 /// Answers the files written.
 pub fn write_crate(
     dir: &Path,
@@ -562,7 +604,9 @@ pub fn write_crate(
     } = code;
     std::fs::create_dir_all(dir)?;
     let _ = std::fs::remove_dir_all(dir.join("src/init_scene"));
-    let _ = std::fs::remove_file(dir.join("src/init_scene.rs"));
+    for f in WRITTEN {
+        let _ = std::fs::remove_file(dir.join(f));
+    }
     write(
         &dir.join("Cargo.toml"),
         &cargo_toml(project_id, version, sdk, &access_deps(dir, accessors)),

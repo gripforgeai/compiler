@@ -7,6 +7,7 @@
 //! Who uses it: [`crate::build`] (before writing the crate), [`crate::crate_gen`] (the dependency lines).
 
 use crate::project::INSTALL_KITS;
+use gripforge_scene_format::emit::word;
 use serde_json::{json, Value as Json};
 use std::path::{Component, Path, PathBuf};
 
@@ -29,7 +30,7 @@ pub struct Access {
 /// The crate name of a kit's accessor: `gripforge-kit-access-` and the kit's module name (`.`, `_` and `-` as `-`), so
 /// that its Rust name is `gripforge_kit_access_<module>` (what the generator imports).
 pub fn crate_name(kit: &str) -> String {
-    format!("gripforge-kit-access-{}", kit.replace(['.', '_'], "-"))
+    format!("gripforge-kit-access-{}", word(kit, '-').replace('_', "-"))
 }
 
 /// The `name` and `version` of the `[package]` table of a Cargo.toml (the only keys read: no TOML dependency).

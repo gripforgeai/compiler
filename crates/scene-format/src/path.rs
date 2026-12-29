@@ -91,14 +91,21 @@ pub fn root_alias_error(p: &str) -> Option<&'static str> {
 /// Where a path the format asks for lies on a disk, from the folder of the project file: a root alias from the root
 /// ([`ROOT_ALIASES`]: the nearest folder at or above `project_dir` whose package.json maps `#<name>/*` in `imports`,
 /// to its target; else `project_dir/<name>/<rest>`), any other path from `project_dir`. The one rule of every reader
-/// of a disk (gripforge-build, the reference reader of the kits repository).
+/// of a disk (gripforge-build, the reference reader of the kits repository). It only says WHERE: whether the project may
+/// read there is the reader's check (gripforge-build: `src/reach.rs`).
 pub fn on_disk(project_dir: &std::path::Path, p: &str) -> std::path::PathBuf {
     let Some((name, rest)) = root_alias(p).filter(|_| root_alias_error(p).is_none()) else {
         return project_dir.join(p);
     };
     let key = format!("#{name}/*");
     for dir in project_dir.ancestors() {
-        let Ok(text) = std::fs::read_to_string(dir.join("package.json")) else {
+        let manifest = dir.join("package.json");
+        // Only a plain file: a project may bring a link to a device, whose reading never ends.
+        let Some(text) = manifest
+            .is_file()
+            .then(|| std::fs::read_to_string(&manifest).ok())
+            .flatten()
+        else {
             continue;
         };
         let target = serde_json::from_str::<Json>(&text)

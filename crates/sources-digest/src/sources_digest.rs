@@ -1,5 +1,5 @@
 //! The digest of the game's code (`sources` of a project): what tells the development mode that the `game.main` it
-//! loads was compiled from the files the project declares now (module-kits docs/design/sources-du-jeu.md). FNV-1a 64
+//! loads was compiled from the files the project declares now. FNV-1a 64
 //! over, for each declared file in the declared order: its path in the normal form (gripforge_scene_format::sources::
 //! normal), a zero byte, its length in bytes (u64, little-endian), its bytes. Written `fnv1a64:` and 16 lowercase
 //! hexadecimal digits.
