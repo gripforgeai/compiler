@@ -6,7 +6,7 @@
 
 use super::web::{PLACES, PLAY_SCHEMA};
 use super::zip::{self, Limits};
-use super::{server, sha256, twin, LATER, LFS, MANIFEST, SCHEMA, TARGETS, WEB_ENTRY};
+use super::{needs, server, sha256, twin, LATER, LFS, MANIFEST, SCHEMA, TARGETS, WEB_ENTRY};
 use crate::core::{DEBUG_KIT, DEV_KITS};
 use gripforge_scene_format::private;
 use serde_json::{json, Value as Json};
@@ -22,6 +22,8 @@ const READ: &[&str] = &[
     "kits/kit-modules.json",
     "web/play.json",
     twin::RENDERERS,
+    "web/player/player-package.json",
+    "web/player/present-modules.json",
 ];
 const READ_BYTES: usize = 64 << 20;
 /// The kinds of files each part of an archive may hold.
@@ -78,6 +80,8 @@ pub(crate) struct Seen {
     pub files: BTreeMap<String, (u64, String)>,
     /// The content of the ones [`READ`] names.
     pub docs: BTreeMap<String, Vec<u8>>,
+    /// The files each script of the page names ([`needs::addresses`]).
+    pub scripts: BTreeMap<String, BTreeSet<String>>,
 }
 
 struct Issues(Vec<Json>);
@@ -353,6 +357,26 @@ fn game(m: &Json, seen: &Seen, out: &mut Issues) {
     }
 }
 
+/// Every file the page loads is there.
+fn loaded(seen: &Seen, out: &mut Issues) {
+    let docs = needs::DOCS
+        .iter()
+        .filter_map(|p| {
+            Some((
+                p.to_string(),
+                serde_json::from_slice(seen.docs.get(*p)?).ok()?,
+            ))
+        })
+        .collect();
+    for (by, file) in needs::missing(&|p| seen.files.contains_key(p), &seen.scripts, &docs) {
+        out.add(
+            "needed_file_missing",
+            &file,
+            format!("{by} loads it, and it is not in the archive: export the project again, with another SDK if it is refused"),
+        );
+    }
+}
+
 /// Checks the archive `b`, against the SDK of the folder `sdk` when one is given.
 pub fn check(b: impl BufRead, limits: &Limits, sdk: Option<&Path>) -> Checked {
     let mut out = Issues(Vec::new());
@@ -364,6 +388,9 @@ pub fn check(b: impl BufRead, limits: &Limits, sdk: Option<&Path>) -> Checked {
         unpacked += b.len() as u64;
         let said = (b.len() as u64, sha256(&b));
         seen.files.insert(path.to_string(), said);
+        if needs::is_script(path) {
+            seen.scripts.insert(path.to_string(), needs::addresses(&b));
+        }
         if READ.contains(&path) && b.len() <= READ_BYTES {
             seen.docs.insert(path.to_string(), b);
         }
@@ -441,6 +468,7 @@ pub fn check(b: impl BufRead, limits: &Limits, sdk: Option<&Path>) -> Checked {
     }
     listed(&m, &seen.files, &mut out);
     game(&m, &seen, &mut out);
+    loaded(&seen, &mut out);
     let sdk = sdk.map(|root| {
         let (said, wrong) = twin::compare(root, &m, &seen);
         for (code, path, message) in wrong {

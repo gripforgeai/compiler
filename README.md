@@ -344,7 +344,8 @@ Nothing sorts them yet. Each export for a server says it (`server_rules_in_clien
 
 `--check` is a check of **integrity**: an archive cut or damaged, a file missing, added or changed against the manifest, a
 path out of the folder, two names that are one on another system, a compression bomb, an unexpected kind of file, a
-development kit, the work of the author. The archive must be laid out exactly as an export writes it: packed again by another program, it is
+development kit, the work of the author, a file the page loads and the archive does not hold (`needed_file_missing`: read in the page's scripts
+and in the documents they open; an address computed at run time is not seen). The export itself refuses to write such an archive (`sdk_incomplete`). The archive must be laid out exactly as an export writes it: packed again by another program, it is
 refused. With `--sdk <dir>`, every file of the page, of the player and of the kits is compared with that SDK's, and the ones
 that differ are named (`sdk_differs`; `sdk_other`: made with another SDK). Its files are read one at a time (256 MiB at most each).
 

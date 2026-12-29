@@ -18,6 +18,7 @@ mod assets;
 pub mod check;
 pub mod cli;
 mod game;
+pub mod needs;
 mod notices;
 mod sdk;
 pub mod server;
