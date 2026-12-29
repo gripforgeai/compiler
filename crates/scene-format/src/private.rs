@@ -16,7 +16,7 @@ const DATA: &[&str] = &["studio"];
 /// In a script of `data.scripts`: the notes, and the mark of the editor's rulebook.
 const SCRIPT: &[&str] = &["meta", "rune"];
 /// In a scene, a scene file, and each of their nodes.
-const SCENE: &[&str] = &["meta", "studio"];
+pub const SCENE: &[&str] = &["meta", "studio"];
 /// The scenes an exported game keeps as they were written, for its poser.
 pub const SCENE_TREES: &str = "scene_trees";
 /// The files of a project that are work too, by name: never carried, even when the data name them.

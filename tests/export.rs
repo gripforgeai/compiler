@@ -616,6 +616,28 @@ fn the_notes_of_an_included_file_are_said() {
     assert_eq!(r.left_out, ["data.studio", "meta"]);
 }
 
+#[test]
+fn a_scene_only_a_note_names_stays_with_its_author() {
+    let root = tmp("private-scene");
+    sdk(&root);
+    let mut p = project();
+    p["data"]["scenes"] = json!([
+        { "id": "main", "meta": { "idea": { "type": "scene", "scene": "scenes/draft.gfscene" } },
+          "nodes": [{ "name": "Room", "type": "scene", "scene": "scenes/room.gfscene" }] }
+    ]);
+    let dir = game(&root, &p);
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    let empty = |name: &str| json!({ "nodes": [{ "name": name, "type": "group" }] });
+    put_json(&dir, "scenes/room.gfscene", &empty("Room"));
+    put_json(&dir, "scenes/draft.gfscene", &empty("DRAFT"));
+    let r = run(&root, &dir, "o");
+    let files = unzip(&archive(&r));
+    let game: Json = serde_json::from_slice(&files["game/game.json"]).unwrap();
+    let carried = game["project"]["data"]["scene_files"].as_object().unwrap();
+    assert!(carried.contains_key("scenes/room.gfscene"), "{carried:?}");
+    assert!(!carried.contains_key("scenes/draft.gfscene"), "{carried:?}");
+}
+
 /// The lines of a small page: a script asks its files by an address the browser reads from the script.
 const LOADS: &str =
     r#"const a=await load("./chunk-c.mjs");import('./chunk-a.mjs');fetch(`../kits/x.json`);"#;
