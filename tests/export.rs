@@ -427,6 +427,27 @@ fn a_project_with_its_own_rust_needs_its_compiled_module() {
             ..Default::default()
         })
     };
+    let right = gripforge_compiler::sources_digest::digest(&[("code/rules.rs", &source)]);
+    #[cfg(unix)]
+    {
+        // The module or its manifest, brought by the project as a link to a file of the machine: never read.
+        module(&right);
+        for linked in ["kit-modules.json", "game.wasm"] {
+            let web = dir.join(".build/dev/web");
+            let _ = std::fs::remove_dir_all(&web);
+            std::fs::create_dir_all(&web).unwrap();
+            for f in ["kit-modules.json", "game.wasm"] {
+                let from = root.join("built").join(f);
+                if f == linked {
+                    std::os::unix::fs::symlink(from, web.join(f)).unwrap();
+                } else {
+                    std::fs::copy(from, web.join(f)).unwrap();
+                }
+            }
+            assert_eq!(codes(&run(&root, &dir, "o")), ["path_refused"], "{linked}");
+        }
+        std::fs::remove_dir_all(dir.join(".build")).unwrap();
+    }
     module(b"fnv1a64:0000000000000000");
     assert_eq!(codes(&given()), ["game_main_stale"]);
     module(&gripforge_compiler::sources_digest::digest(&[(

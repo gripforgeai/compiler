@@ -202,12 +202,16 @@ of the file, links resolved:
 | the kits it brings (`kits/`, `.gripforge/kits/`): `kit.api.json` and every file of `access/rust/` | `path_refused` |
 | a `.build/` it brings, with links to elsewhere: a build would write there | `path_refused` |
 | a GLB behind a link, with `--compress-textures`: never read, never sent | `path_refused` (warning) |
-| `sources`, and what this Rust makes the compiler read (`include!`, `include_str!`, `include_bytes!`, a module in a file of its own, the assembler) | `source_outside`, `source_mod_undeclared` |
-| `env!` and `option_env!` in this Rust, but for `CARGO_PKG_...`: a variable of the machine would end in the game | `source_environment` |
+| a file in the folder of the generated crate that neither a build nor cargo writes there (`build.rs`, `.cargo/`) | `crate_file_foreign` |
+| `sources`; and, as far as their text shows it, what they make the compiler read (`include!`, `include_str!`, `include_bytes!`, a module in a file of its own, the assembler) | `source_outside`, `source_mod_undeclared` |
+| the same for `env!` and `option_env!`, but for `CARGO_PKG_...` | `source_environment` |
 
 The message names the field and the path as written, says the same thing whether the file is there or not, and never
 shows what a file holds. A model, a texture or a sound named in the data is not read by a build: its path goes into
 `game.json` as written.
+
+The last two are said early, on the text of the code: a macro can get around them. What proves that a compiled game holds
+nothing of the machine is the check of what rustc read, after cargo (below).
 
 A demo that reads a shared part of its repository needs the folder opened by who runs the compiler:
 
@@ -215,15 +219,35 @@ A demo that reads a shared part of its repository needs the folder opened by who
 gripforge-build path/to/repository/demos/one --root path/to/repository
 ```
 
-`--root` opens the data only: the game's code (`sources`) stays in its project. A kit that a project brings is code: its
-crate is compiled with the game, and cargo runs its build script if it has one. To compile a project received from
-someone else, give the kits yourself (`--kits-path`) and run cargo in a sandbox, with only the variables it needs:
-this program does not run cargo, who runs it chooses them.
+`--root` opens the data only: the game's code (`sources`) stays in its project.
+
+### Compiling a project received from someone else
+
+This program does not run cargo: who runs it does these four things.
 
 ```sh
-env -i PATH="$PATH" HOME="$HOME" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
-  cargo build --manifest-path my-game/.build/game/Cargo.toml
+# 1. An output folder of your own, and your own kits: a .build/ or a kit the project brings is code cargo may run.
+gripforge-build received/game --out /work/out --kits-path /work/module-kits/kits --sdk /work/module-kits
+# 2. cargo from a folder out of the project (it reads .cargo/config.toml and rust-toolchain.toml in the folder it is run
+#    from and those above), 3. with only the variables it needs, in a sandbox.
+cd /work && env -i PATH="$PATH" HOME="$HOME" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+  cargo build --manifest-path /work/out/game/Cargo.toml --target-dir /work/target
+# 4. If cargo succeeded: what did rustc read?
+gripforge-build check-compiled received/game --out /work/out --kits-path /work/module-kits/kits --sdk /work/module-kits --target-dir /work/target
 ```
+
+`check-compiled` reads the lists of files and variables rustc writes beside each crate (`.d`), whatever macro or link led
+there. Exit code 0 accepted, 1 refused, 2 a wrong command line; `--json` for a machine:
+
+| Code | When |
+|---|---|
+| `compiled_reads_outside` | rustc read a file out of the project (for its code), or out of the project, the kits, the SDK and the packages of cargo (for the rest; `--allow-dir <dir>` adds a folder) |
+| `compiled_reads_environment` | a variable of the machine is in the compiled code; those cargo makes from the package are let through, `--allow-env <NAME>` adds one for a dependency. The value is never shown |
+| `compiled_assembler` | the project's code calls the assembler, which can read any file: rustc does not list those |
+| `compiled_project_crate` | a crate of the project's folder (a kit it brings) was compiled: a warning, an error with `--kits-path` |
+| `compiled_unproven` | no list for the game, one that is not what rustc writes, a file that is gone or changed since |
+
+It does not see what a build script or a procedural macro reads by itself, nor what a hard link leads to.
 
 ## Texture compression (`--compress-textures`)
 

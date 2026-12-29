@@ -220,9 +220,9 @@ pub fn game_code(
     // The code is compiled later, on this machine: it reads the files of the project only, like its data.
     if let Some((i, (what, why))) = first_out(&texts, &reach) {
         let (code, fix) = if why == ENVIRONMENT {
-            ("source_environment", "write the value in the project (a variable, the config of a kit) and read it there; `env` is free as a name only in a game that defines no macro")
+            ("source_environment", "write the value in the project (a variable, the config of a kit) and read it there")
         } else {
-            ("source_outside", "read a file of the project only, by its path from the Rust file, written as one string: include_str!(\"../data/table.txt\")")
+            ("source_outside", "read a file beside the Rust file or below it, by its path from there, written as one string: include_str!(\"data/table.txt\")")
         };
         issues.push(issue(
             code,

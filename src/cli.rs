@@ -5,12 +5,13 @@
 //!   gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--root <dir>]... [--sdk <dir>] [--sdk-rev <rev>]
 //!                   [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]
 //!   gripforge-build export …    a playable archive from an SDK already built, nothing compiled (crate::export)
+//!   gripforge-build check-compiled …   after cargo: what rustc read to compile the game (crate::compiled)
 
 use crate::build::{build, BuildOptions};
 use serde_json::Value as Json;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--root <dir>]... [--sdk <dir>] [--sdk-rev <rev>] [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]\n       gripforge-build export --help";
+pub const USAGE: &str = "usage: gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--root <dir>]... [--sdk <dir>] [--sdk-rev <rev>] [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]\n       gripforge-build export --help\n       gripforge-build check-compiled --help";
 
 /// What a command line asks.
 #[derive(Debug, Default, PartialEq)]
@@ -73,6 +74,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
 pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str)) -> i32 {
     if let Some(("export", rest)) = argv.split_first().map(|(a, r)| (a.as_str(), r)) {
         return crate::export::cli::main(rest, out, err);
+    }
+    if let Some(("check-compiled", rest)) = argv.split_first().map(|(a, r)| (a.as_str(), r)) {
+        return crate::compiled::main(rest, out, err);
     }
     let a = match parse(argv) {
         Ok(a) => a,

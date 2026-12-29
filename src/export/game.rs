@@ -123,6 +123,17 @@ fn code(
     if !manifest.is_file() {
         return Err(missing("the project has its own Rust (sources), an export compiles nothing, and its compiled module is not there".into()));
     }
+    // The folder is read whole into an archive: no link in it leads out of the project, or of the folder the caller gave.
+    let given: Vec<PathBuf> = o
+        .game_module
+        .is_some()
+        .then(|| folder.clone())
+        .into_iter()
+        .collect();
+    let reach = Reach::with(dir, &given).map_err(|BuildError(i)| vec![i])?;
+    if let Some(p) = reach.first_out(&folder, &[]) {
+        return Err(vec![assets::refused(&p, "leads out of the project".into())]);
+    }
     let m = read_json(&manifest, "file_not_json").map_err(|BuildError(i)| vec![i])?;
     let kits = m["kits"].as_object().cloned().unwrap_or_default();
     let (Some((id, entry)), 1) = (kits.iter().next(), kits.len()) else {
@@ -221,7 +232,9 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
     // The keys written twice, in the project and the files it includes: refused as by a build.
     let mut twice = Vec::new();
     let project = read_project_in(&file, &file, "file_not_json", None, &mut twice).map_err(one)?;
-    let files = project_files_in(&project, &Reach::project(&dir), &mut twice).map_err(one)?;
+    let reach = Reach::project(&dir);
+    crate::hud::check(&reach, &file).map_err(one)?;
+    let files = project_files_in(&project, &reach, &mut twice).map_err(one)?;
     if !twice.is_empty() && !o.lenient {
         for i in &mut twice {
             i["level"] = json!("error");
