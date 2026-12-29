@@ -187,21 +187,6 @@ pub fn export(o: &ExportOptions) -> ExportResult {
                 server::TARGET => server::assemble(&game, &sdk, o)?,
                 _ => web::assemble(&game, &sdk, o)?,
             };
-            // Refused here, an archive that would stop when it is opened: the SDK is at fault, never the project.
-            let gone = needs::of(t, &files);
-            if !gone.is_empty() {
-                return Err(gone
-                    .iter()
-                    .map(|(by, file)| {
-                        issue(
-                            "sdk_incomplete",
-                            Some(Path::new(file)),
-                            format!("{by} loads {file}, which this SDK does not give: nothing in the project can bring it"),
-                            "take another version of the SDK",
-                        )
-                    })
-                    .collect());
-            }
             made.push((t.as_str(), game, files));
         }
         Ok::<_, Vec<Json>>(made)

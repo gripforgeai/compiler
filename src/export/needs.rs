@@ -1,21 +1,19 @@
-//! The files an export loads once opened, named by the scripts of its page and by the documents the page, or the server of a
-//! match, reads: each must be in the archive.
+//! The files the page of an export loads: named by its scripts and by the documents it reads, each must be in the archive.
 //! The export refuses to write without one of them (the SDK is at fault, not the game), the check refuses an archive cut of one.
 //! Nothing is run: a relative address written whole in a script (`import('./a.mjs')`, `load('./a.mjs')`) is seen, an address
 //! computed at run time is not.
 
 use super::web::{MIXER, PLAYER};
-use super::{server, Files, WEB_ENTRY};
+use super::WEB_ENTRY;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The documents the page, or a server, reads its files from.
+/// The documents the page reads its files from.
 pub const DOCS: &[&str] = &[
     "kits/kit-modules.json",
     "web/play.json",
     "web/player/player-package.json",
     "web/player/present-modules.json",
-    server::PRESENT,
 ];
 /// What a script of the page can load, by its extension.
 const LOADED: &[&str] = &["mjs", "js", "wasm", "json", "css", "woff", "woff2", "html"];
@@ -86,24 +84,9 @@ fn plain(address: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// What the archive `files` for `target` loads and does not hold.
-pub fn of(target: &str, files: &Files) -> Vec<(String, String)> {
-    let scripts = files
-        .iter()
-        .filter(|(p, _)| is_script(p))
-        .map(|(p, b)| (p.clone(), addresses(b)))
-        .collect();
-    let docs = DOCS
-        .iter()
-        .filter_map(|p| Some((p.to_string(), serde_json::from_slice(files.get(*p)?).ok()?)))
-        .collect();
-    missing(target, &|p| files.contains_key(p), &scripts, &docs)
-}
-
-/// What an archive for `target` loads and `has` does not know, as (the file that names it, the missing file). `scripts`: their
+/// What the page loads and `has` does not know, as (the file that names it, the missing file). `scripts`: their
 /// [`addresses`]; `docs`: the [`DOCS`] that could be read.
 pub fn missing(
-    target: &str,
     has: &dyn Fn(&str) -> bool,
     scripts: &BTreeMap<String, BTreeSet<String>>,
     docs: &BTreeMap<String, Json>,
@@ -114,11 +97,7 @@ pub fn missing(
         asked.insert((by.to_string(), path));
     };
     // Its builds for a shared memory are carried only when they are asked.
-    let page = target != server::TARGET;
-    for f in PLAYER
-        .iter()
-        .filter(|f| page && !f.contains("player-shared"))
-    {
+    for f in PLAYER.iter().filter(|f| !f.contains("player-shared")) {
         ask(WEB_ENTRY, &format!("player/{f}"));
     }
     for (by, list) in scripts {
@@ -162,7 +141,7 @@ pub fn missing(
                     ask(by, MIXER);
                 }
             }
-            "web/play.json" | server::PRESENT => {
+            "web/play.json" => {
                 for k in ["models", "textures"] {
                     let list = d[k].as_object().into_iter().flat_map(|o| o.values());
                     list.filter_map(named).for_each(|f| ask(by, &plain(&f)));

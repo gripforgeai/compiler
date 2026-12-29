@@ -220,7 +220,7 @@ fn within(v: &Json, folder: &str) -> bool {
         })
 }
 
-/// What only the archive for a server says: files a server reads, and nothing else.
+/// What only the archive for a server says: files a server reads, and nothing else; each model a file of the archive.
 fn served(seen: &Seen, out: &mut Issues) {
     for path in seen.files.keys() {
         if path != MANIFEST
@@ -234,7 +234,21 @@ fn served(seen: &Seen, out: &mut Issues) {
             );
         }
     }
-    json_file(server::PRESENT, seen, out);
+    let Some(p) = json_file(server::PRESENT, seen, out) else {
+        return;
+    };
+    for (slot, file) in p["models"].as_object().into_iter().flatten() {
+        let there = file
+            .as_str()
+            .is_some_and(|f| seen.files.contains_key(&format!("game/{f}")));
+        if !there {
+            out.add(
+                "file_missing",
+                slot,
+                "a model of the game is not in the archive",
+            );
+        }
+    }
 }
 
 /// The game and its kits: what the manifest says is what the game plays, and no tool of development is there. The archive for
@@ -343,8 +357,8 @@ fn game(m: &Json, seen: &Seen, out: &mut Issues) {
     }
 }
 
-/// Every file the page, or the server, loads is there.
-fn loaded(m: &Json, seen: &Seen, out: &mut Issues) {
+/// Every file the page loads is there.
+fn loaded(seen: &Seen, out: &mut Issues) {
     let docs = needs::DOCS
         .iter()
         .filter_map(|p| {
@@ -354,12 +368,7 @@ fn loaded(m: &Json, seen: &Seen, out: &mut Issues) {
             ))
         })
         .collect();
-    for (by, file) in needs::missing(
-        m["target"].as_str().unwrap_or(""),
-        &|p| seen.files.contains_key(p),
-        &seen.scripts,
-        &docs,
-    ) {
+    for (by, file) in needs::missing(&|p| seen.files.contains_key(p), &seen.scripts, &docs) {
         out.add(
             "needed_file_missing",
             &file,
@@ -459,7 +468,10 @@ pub fn check(b: impl BufRead, limits: &Limits, sdk: Option<&Path>) -> Checked {
     }
     listed(&m, &seen.files, &mut out);
     game(&m, &seen, &mut out);
-    loaded(&m, &seen, &mut out);
+    // An archive for a server has no page: `game` looks at the files it loads.
+    if m["target"] != server::TARGET {
+        loaded(&seen, &mut out);
+    }
     let sdk = sdk.map(|root| {
         let (said, wrong) = twin::compare(root, &m, &seen);
         for (code, path, message) in wrong {
