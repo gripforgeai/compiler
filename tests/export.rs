@@ -368,20 +368,8 @@ fn a_server_archive_changed_after_the_export_is_refused() {
     let dir = game(&root, &project());
     let good = unzip(&archive(&run_for(&root, &dir, "a", &[SERVER])));
     let codes_of = |change: &dyn Fn(&mut Files)| -> Vec<String> {
-        let mut files = good.clone();
-        change(&mut files);
-        // Its manifest says the new files: only their place is judged.
-        let mut m = json_in(&files, "export.json");
-        files.remove("export.json");
-        let bytes: usize = files.values().map(Vec::len).sum();
-        m["size"] = json!({ "files": files.len(), "bytes": bytes });
-        m["files"] = files
-            .iter()
-            .map(|(p, b)| json!({ "path": p, "size": b.len(), "sha256": sha256(b) }))
-            .collect();
-        files.insert("export.json".into(), m.to_string().into_bytes());
-        let c = checked(&zip::write(&files).unwrap());
-        c.issues
+        rewritten(&good, change)
+            .issues
             .iter()
             .map(|i| i["code"].as_str().unwrap().to_string())
             .collect()
@@ -452,27 +440,29 @@ fn the_work_of_the_author_is_never_published() {
     );
 }
 
+/// `files` changed, then written as an export writes it, its manifest right: only what it holds is wrong.
+fn rewritten(files: &Files, change: &dyn Fn(&mut Files)) -> Checked {
+    let mut f = files.clone();
+    change(&mut f);
+    let mut m = json_in(&f, "export.json");
+    f.remove("export.json");
+    let list: Vec<Json> = f
+        .iter()
+        .map(|(p, b)| json!({ "path": p, "size": b.len(), "sha256": sha256(b) }))
+        .collect();
+    let bytes: usize = f.values().map(Vec::len).sum();
+    m["size"] = json!({ "files": list.len(), "bytes": bytes });
+    m["files"] = json!(list);
+    f.insert("export.json".into(), m.to_string().into_bytes());
+    checked(&zip::write(&f).unwrap())
+}
+
 #[test]
 fn an_archive_that_holds_the_work_of_its_author_is_refused() {
     let root = tmp("private-check");
     sdk(&root);
     let files = unzip(&archive(&run(&root, &game(&root, &project()), "o")));
-    // Written as an export writes it, its manifest right: only what it holds is wrong.
-    let whole = |change: &dyn Fn(&mut Files)| {
-        let mut f = files.clone();
-        change(&mut f);
-        let mut m = json_in(&f, "export.json");
-        f.remove("export.json");
-        let list: Vec<Json> = f
-            .iter()
-            .map(|(p, b)| json!({ "path": p, "size": b.len(), "sha256": sha256(b) }))
-            .collect();
-        let bytes: usize = f.values().map(Vec::len).sum();
-        m["size"] = json!({ "files": list.len(), "bytes": bytes });
-        m["files"] = json!(list);
-        f.insert("export.json".into(), m.to_string().into_bytes());
-        checked(&zip::write(&f).unwrap())
-    };
+    let whole = |change: &dyn Fn(&mut Files)| rewritten(&files, change);
     assert!(whole(&|_| {}).ok);
     for (at, place) in [
         ("/project/data/studio", "data.studio"),
@@ -498,6 +488,109 @@ fn an_archive_that_holds_the_work_of_its_author_is_refused() {
         f.insert("game/assets/game-plan.json".into(), b"{}".to_vec());
     });
     assert_eq!(c.issues[0]["code"], "type_refused", "{:#?}", c.issues);
+}
+
+/// Who carries the files of the project themselves needs every place, the ones of an included project too.
+#[test]
+fn the_notes_of_an_included_file_are_said() {
+    let root = tmp("private-include");
+    sdk(&root);
+    let mut p = project();
+    p.as_object_mut().unwrap().shift_remove("meta");
+    p["data"]["scenes"][0]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("meta");
+    p["includes"] = json!([{ "file": "part.gripforge" }]);
+    let dir = game(&root, &p);
+    let part = json!({ "id": "part", "meta": { "prompt": "PRIVATE" }, "data": { "studio": { "idea": "PRIVATE" } } });
+    put_json(&dir, "part.gripforge", &part);
+    let r = run(&root, &dir, "o");
+    let files = unzip(&archive(&r));
+    assert!(!String::from_utf8_lossy(&files["game/game.json"]).contains("PRIVATE"));
+    assert_eq!(r.left_out, ["data.studio", "meta"]);
+}
+
+/// The lines of a small page: a script asks its files by an address the browser reads from the script.
+const LOADS: &str =
+    r#"const a=await load("./chunk-c.mjs");import('./chunk-a.mjs');fetch(`../kits/x.json`);"#;
+
+#[test]
+fn an_sdk_whose_page_names_a_file_it_does_not_give_exports_nothing() {
+    let root = tmp("needs");
+    let sdk = sdk(&root);
+    let dir = game(&root, &project());
+    put(&sdk, "export/page/chunk-b.mjs", LOADS);
+    let r = run(&root, &dir, "o");
+    // chunk-a is there; chunk-c goes with core.audio, which this game may not have, and kits/x.json is nowhere.
+    assert!(!r.ok && r.archives.is_empty());
+    assert!(
+        codes(&r).iter().all(|c| *c == "sdk_incomplete"),
+        "{:#?}",
+        r.issues
+    );
+    let said: Vec<&str> = r
+        .issues
+        .iter()
+        .filter_map(|i| i["message"].as_str())
+        .collect();
+    assert!(
+        said.iter()
+            .any(|m| m.contains("web/chunk-b.mjs loads kits/x.json")),
+        "{said:?}"
+    );
+    assert!(!said.iter().any(|m| m.contains("chunk-a")), "{said:?}");
+}
+
+/// Whatever the file: each one the page loads, taken out with its line of the manifest, is missed.
+#[test]
+fn an_archive_without_a_file_its_page_loads_is_refused() {
+    let root = tmp("needs-check");
+    let sdk = sdk(&root);
+    let dir = game(&root, &project());
+    put(
+        &sdk,
+        "export/page/play.mjs",
+        r#"import"./chunk-a.mjs";go('./kit-game.engine.mjs')"#,
+    );
+    let files = unzip(&archive(&run(&root, &dir, "o")));
+    let whole = |change: &dyn Fn(&mut Files)| rewritten(&files, change);
+    let c = whole(&|_| {});
+    assert!(c.ok, "{:#?}", c.issues);
+    let mut taken = 0;
+    for path in files.keys().filter(|p| {
+        p.ends_with(".wasm")
+            || p.ends_with(".glb")
+            || p.ends_with("api.json")
+            || (p.starts_with("web/")
+                && p.ends_with(".mjs")
+                && !p.ends_with("/play.mjs")
+                && !p.ends_with("chunk-b.mjs"))
+    }) {
+        // A model beside a scene is a file of the game: play.json names it.
+        let c = whole(&|f| {
+            f.remove(path);
+        });
+        let missed = c
+            .issues
+            .iter()
+            .any(|i| i["code"] == "needed_file_missing" && i["path"] == path.as_str());
+        assert!(missed, "{path}: {:#?}", c.issues);
+        taken += 1;
+    }
+    assert!(taken >= 10, "{taken}");
+    // A name the script gives to a function, as a part loaded in a Worker does.
+    let c = whole(&|f| {
+        f.insert(
+            "web/chunk-b.mjs".into(),
+            b"await load(`./beside.mjs`)".to_vec(),
+        );
+    });
+    assert_eq!(c.issues.len(), 1, "{:#?}", c.issues);
+    assert_eq!(
+        (&c.issues[0]["code"], &c.issues[0]["path"]),
+        (&json!("needed_file_missing"), &json!("web/beside.mjs"))
+    );
 }
 
 #[test]
