@@ -61,6 +61,11 @@
   includes or a scene file: the last value won without a word. The validator of the format in the kits repository
   (`project-schema --validate`) already says it.
 
+- **What a project names is written as a text, never as code** (`crates/scene-format/src/emit.rs`, the one place where an
+  id, a name, a version or a path of a project becomes Rust or TOML). With `--lenient`, an id of project that is not
+  valid went as it was into the `Cargo.toml` of the game: a line end in it could add a dependency. The names of scenes,
+  nodes and kits had the same door in the comments of the generated Rust. A valid project gives the same files, byte for byte.
+
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two
   embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's
   config that names an asset without `file` get the project's folder of that asset (`.build/hud/<id>/`, then `hud/<id>/`

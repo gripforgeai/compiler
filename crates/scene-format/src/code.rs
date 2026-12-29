@@ -11,6 +11,7 @@
 //! Who uses it: gripforge-build (its copy of this crate, gripforgeai/compiler), the test of kits/dev_builder/tests/build.rs.
 
 use crate::build::resolve_scene;
+use crate::emit::{comment, rust_string, word};
 use crate::issue::{has_errors, Issue};
 use crate::math::Transform;
 use crate::place::{
@@ -217,9 +218,10 @@ impl Writer<'_> {
         let mut s = String::new();
         let _ = writeln!(
             s,
-            "// {MARKER} from {origin} ({file}) - do not edit; run: gripforge-build <project>"
+            "// {MARKER} from {origin} ({}) - do not edit; run: gripforge-build <project>",
+            comment(file)
         );
-        let _ = writeln!(s, "//! The scene `{id}`: its nodes, lights, cameras and kits' elements, posed in the order dev.builder poses them.\n");
+        let _ = writeln!(s, "//! The scene `{}`: its nodes, lights, cameras and kits' elements, posed in the order dev.builder poses them.\n", comment(id));
         let mut uses: Vec<String> = Vec::new();
         let mut body = String::new();
         let vars = self.nodes(tree, &mut body);
@@ -235,7 +237,8 @@ impl Writer<'_> {
         s.push_str("use gripforge_kit_access::{json, Host, Json, Posed, Spec};\n\n");
         let _ = writeln!(
             s,
-            "/// Poses the scene `{id}`; `Posed::leave` gives it back."
+            "/// Poses the scene `{}`; `Posed::leave` gives it back.",
+            comment(id)
         );
         s.push_str("pub fn enter(h: &mut (impl Host + ?Sized)) -> Posed {\n");
         let _ = writeln!(s, "    let mut p = Posed::new({id:?});");
@@ -282,7 +285,7 @@ impl Writer<'_> {
                 "light" if self.opt.lights && self.installed(LIGHT_KIT) => {
                     uses.push("core_light".into());
                     let (kind, params) = light_params(n);
-                    let _ = writeln!(s, "    // {} (light): core.light adopts the game's own node at this path, else makes one.", n.path);
+                    let _ = writeln!(s, "    // {} (light): core.light adopts the game's own node at this path, else makes one.", comment(&n.path));
                     let _ = writeln!(s, "    let r = (|| {{\n        let l = core_light::adopt(h, {:?}, \"\", {kind:?}, {:?})?;", n.path, name_of(&n.path));
                     let _ = writeln!(s, "        if let Err(e) = core_light::set(h, l.clone(), json!({}), 0) {{\n            let _ = core_light::remove(h, l);\n            return Err(e);\n        }}\n        Ok(l)\n    }})();", json_lit(&params));
                     let _ = writeln!(
@@ -298,7 +301,7 @@ impl Writer<'_> {
                     let pos = |v: [f64; 3]| {
                         format!("[{}, {}, {}]", float(v[0]), float(v[1]), float(v[2]))
                     };
-                    let _ = writeln!(s, "    // {} (camera): core.camera adopts the game's own camera at this path, else makes one.", n.path);
+                    let _ = writeln!(s, "    // {} (camera): core.camera adopts the game's own camera at this path, else makes one.", comment(&n.path));
                     let _ = writeln!(s, "    let r = (|| {{\n        let c = core_camera::adopt(h, {:?}, \"\", {:?})?;", n.path, name_of(&n.path));
                     let _ = writeln!(s, "        core_camera::set_preset(h, c.clone(), \"fixed\", json!({{ \"position\": {}, \"lookAt\": {} }}), 0)?;", pos(at), pos(look));
                     let _ = writeln!(
@@ -367,12 +370,14 @@ impl Writer<'_> {
         let place = if w.node.is_empty() {
             "the scene".to_string()
         } else {
-            w.node.clone()
+            comment(&w.node)
         };
         let _ = writeln!(
             s,
             "    // kits.{} on {place}: the element {} of {}.",
-            w.kit, el.name, w.kit
+            comment(&w.kit),
+            comment(&el.name),
+            comment(&w.kit)
         );
         let transform = node.map_or("None".to_string(), |n| {
             let t = &n.world;
@@ -434,8 +439,9 @@ impl Writer<'_> {
         let _ = writeln!(s, "    let r = {m}::{em}::create(h, &spec, &{m}::{em}::Props {{ {fields}..Default::default() }});");
         let _ = writeln!(
             s,
-            "    p.make({m}::{em}::REMOVE, {:?}, \"kits.{}\", r);",
-            w.node, w.kit
+            "    p.make({m}::{em}::REMOVE, {:?}, {}, r);",
+            w.node,
+            rust_string(&format!("kits.{}", w.kit))
         );
     }
 
@@ -498,7 +504,7 @@ fn json_lit(v: &Json) -> String {
 
 /// The module of a kit's accessor: its id with `.` and `-` as `_` (tools/kit-api/langs/common.mjs `dirOfKit`).
 pub fn kit_module(id: &str) -> String {
-    id.replace(['.', '-'], "_")
+    word(id, '_').replace('-', "_")
 }
 
 /// The words of a name, as tools/kit-api/langs/common.mjs splits them (camel humps and every non-alphanumeric).
