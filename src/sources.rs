@@ -6,7 +6,7 @@
 //! "sources": ["rules.rs", "code/weapons.rs"]
 //! ```
 //!
-//! Each file is a module of the game's module `game.main` (`.build/game`), taken by path (`#[path]`), never copied nor
+//! Each file is a module of the game's module `game.main` (`.build/game`), compiled where it is, by path (`#[path]`), never
 //! written: `rules.rs` is `crate::rules`, `code/weapons.rs` is `crate::weapons`. One of them declares **the module of
 //! the game**: `pub struct X;` with `impl KitModule for X` (the trait of the kits' modules, `gripforge_kit_guest`). The
 //! generated `module.rs` hands every hook of `game.main` to it (`setup`, `ready`, `update` at the tick, `on_event`,
@@ -32,6 +32,8 @@ pub struct Source {
     pub file: PathBuf,
     /// Its module in the crate of game.main (`crate::<module>`): the name of the file.
     pub module: String,
+    /// What it held when it was read, checked, and put in the digest.
+    pub text: String,
 }
 
 /// The game's code: its files, and the module of the game (`<module>::<name>`).
@@ -209,12 +211,13 @@ pub fn game_code(
         for name in find_modules(&text) {
             found.push((module.clone(), name));
         }
-        texts.push((real.clone(), text));
+        texts.push((real.clone(), text.clone()));
         fields.push(field);
         sources.push(Source {
             declared: path.clone(),
             file: real,
             module,
+            text,
         });
     }
     // The code is compiled later, on this machine: it reads the files of the project only, like its data.

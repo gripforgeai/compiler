@@ -15,7 +15,7 @@ Decision of gripforgeai/gripforge#420, announced on gripforgeai/compiler#10 (the
 
 - Paths are relative to the folder of the project file, written with `/`, each once, each a `.rs` file inside the
   project (a link that leads out of it is refused).
-- `gripforge-build` adds each file to **the game's module `game.main`** (`.build/game`), by path (`#[path]`): never copied,
+- `gripforge-build` adds each file to **the game's module `game.main`** (`.build/game`), by path (`#[path]`): compiled where it is,
   never written, the same bytes before and after a build. The name of a file is its module: `rules.rs` is
   `crate::rules`, `code/weapons.rs` is `crate::weapons`. A file uses another one by that path (`use crate::weapons;`).
 - `game.main` is a kit module like any other (`gripforge-kit-guest`): native library on desktop, wasm in the **official
@@ -81,8 +81,11 @@ gripforge-build my-game --dev --sdk path/to/module-kits    # .build/dev/game: th
   module of the game, `scene_enter` and `scene_exit` included: dev.builder poses the scenes, there is no `init_scene`
   and no `game.json`. It is still `game.main`, last of the lock (module-kits `sources::with_game_module`), so the hooks
   run at the same moments as in the table above.
-- The module keeps **the digest of the files it compiles** (`src/sources_digest.rs`: the file of
-  `crates/sources-digest`, the one copy of the function, written as it is; computed at compile time from the bytes `include_bytes!` reads): the custom section `gripforge.sources` of the wasm,
+- The module keeps **the digest of the files it compiles**, computed by `gripforge-build` (`crates/sources-digest`, the one
+  copy of the function) from the bytes it read. The crate keeps those bytes (`src/sources/<n>.txt`, never compiled) and
+  rustc compares each file with them: one changed since is refused, `rules.rs changed since gripforge-build read it: run
+  gripforge-build again`. So cargo alone does not take a change of the code, `gripforge-build` comes before it. The size
+  of the code never stops a compilation (10 MB: about a second). The digest is the custom section `gripforge.sources` of the wasm,
   the symbol `GRIPFORGE_SOURCES` of the native library. The built module (`.build/game`) carries it too.
 - The CLI compiles it (PROPOSAL to the CLI, gripforge#420: the place and the command are its choice): the wasm and
   `.build/dev/web/kit-modules.json` (module-kits `tools/kit-modules/game-module.mjs` is the reference), the native

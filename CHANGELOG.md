@@ -12,6 +12,11 @@
   publish an archive, and its answer says so. Only the exact form an export writes is read (no extra field, comment, nor byte
   outside the directory: what makes two programs see two contents in one zip), the files one at a time. `--sdk <dir>` compares the
   page, the player and the kits with an SDK and names the files that differ.
+- **The size of a game's code no longer stops its compilation.** rustc computed the digest of `sources` itself and refused
+  from about 500 kB, a comment being enough. `gripforge-build` computes it (the same values), and rustc only compares each
+  file with the bytes the build read (`src/sources/` of the generated crate).
+  - **What changes**: a file of `sources` changed after `gripforge-build` is refused by cargo, by its name, until
+    `gripforge-build` runs again. Before, cargo alone compiled it under its new digest.
 - **`column_undeclared`**: a kit that reads or writes a column no installed kit declares is an error of `--check` and of the build,
   with the kit to add (the game refused to start, with no word from the check). An optional use (`r?`, `rw?`) needs nobody.
 - **`check-compiled --module <dir>`** writes the receipt of an accepted game beside its module (`compiled-check.json`), and `export` takes
