@@ -337,7 +337,7 @@ gripforge-build export my-game --sdk <folder of an SDK> --target web,server-linu
 window. It holds `export.json`, `game/game.json`, `game/present.json` (the
 file of each model) and the models and images of the project, at the paths the project gives them. The player and the kits are
 not in it: they are the ones of that machine, at the version of the SDK `export.json` names. No sound, no interface.
-Several targets are written together, or none is. A game with its own Rust has no server yet (`target_not_ready`).
+Several targets are written together: when one cannot be made or written, none is there. A game with its own Rust has no server yet (`target_not_ready`).
 
 **Keep that archive private, and count on nothing hidden: the rules and the data of the server are in the players' archive too.**
 Nothing sorts them yet. Each export for a server says it (`server_rules_in_client`, a warning).

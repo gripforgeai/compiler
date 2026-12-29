@@ -362,6 +362,35 @@ fn both_targets_at_once_or_none() {
 }
 
 #[test]
+fn an_archive_that_cannot_be_written_leaves_none() {
+    let root = tmp("write-failed");
+    sdk(&root);
+    let dir = game(&root, &project());
+    let list = || -> Vec<String> {
+        let mut l: Vec<_> = std::fs::read_dir(root.join("o"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        l.sort();
+        l
+    };
+    // The second one meets a folder: where it goes, then where it is written first.
+    for taken in [
+        format!("small-1.2.0-{SERVER}.zip"),
+        format!("small-1.2.0-{SERVER}.zip.part"),
+    ] {
+        put(&root, &format!("o/{taken}/mine.txt"), "mine");
+        let r = run_for(&root, &dir, "o", &["web", SERVER]);
+        assert!(r.archives.is_empty() && codes(&r).contains(&"write_failed"));
+        assert_eq!(list(), [taken.clone()]);
+        assert!(root.join("o").join(&taken).join("mine.txt").is_file());
+        std::fs::remove_dir_all(root.join("o").join(taken)).unwrap();
+    }
+    assert!(run_for(&root, &dir, "o", &["web", SERVER]).ok);
+    assert_eq!(list().len(), 2, "nothing is left beside: {:?}", list());
+}
+
+#[test]
 fn a_server_archive_changed_after_the_export_is_refused() {
     let root = tmp("server-changed");
     sdk(&root);
@@ -424,12 +453,16 @@ fn the_work_of_the_author_is_never_published() {
     let r = run(&root, &dir, "o");
     let good = archive(&r);
     let files = unzip(&good);
-    for (path, b) in &files {
-        assert!(!String::from_utf8_lossy(b).contains("PRIVATE"), "{path}");
-    }
-    // What only the notes name stays with them.
-    for f in ["unused", "game-plan"] {
-        assert!(!files.keys().any(|p| p.contains(f)), "{f}");
+    let server = archive(&run_for(&root, &dir, "s", &[SERVER]));
+    assert!(checked(&server).ok);
+    for files in [&files, &unzip(&server)] {
+        for (path, b) in files {
+            assert!(!String::from_utf8_lossy(b).contains("PRIVATE"), "{path}");
+        }
+        // What only the notes name stays with them.
+        for f in ["unused", "game-plan"] {
+            assert!(!files.keys().any(|p| p.contains(f)), "{f}");
+        }
     }
     let data = &json_in(&files, "game/game.json")["project"]["data"];
     assert_eq!(data["scripts"][0]["id"], "rune_a", "the rule itself plays");

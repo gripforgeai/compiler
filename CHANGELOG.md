@@ -4,7 +4,7 @@
 
 - **`gripforge-build export --target server-linux-x86_64`**: the game alone, checked and packed for the target `server`, for a machine that
   has the player and the kits of the SDK and plays it without a window. `--target web,server-linux-x86_64` writes both archives or
-  none; `--check` reads both. The archive for `web` does not change. A game with its own Rust answers `target_not_ready`.
+  none, a full disk included; `--check` reads both. The archive for `web` does not change. A game with its own Rust answers `target_not_ready`.
   Each export for a server warns that its rules and data are in the players' archive too (`server_rules_in_client`).
 - **A published game never holds the work of its author.** The idea, plan and chat an editor keeps in `data.studio`, the
   mark and notes of its rules (`data.scripts[].rune`, `.meta`) went into the `game.json` of an export, and `meta` too into the one of a
