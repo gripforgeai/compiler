@@ -219,60 +219,122 @@ pub fn export(o: &ExportOptions) -> ExportResult {
             .push(assets::refused(&out, "it goes through a link".into()));
         return r;
     }
-    for (target, game, files) in &made {
+    // Every archive is whole beside its place before the first one takes it: a disk that fills up leaves none.
+    let mut ready: Vec<Ready> = Vec::new();
+    let written = made.iter().try_for_each(|(target, game, files)| {
         let name = format!("{}-{}-{target}.zip", slug(&game.id), slug(&game.version));
-        match write(&out, &name, target, files, o.folder) {
-            Ok(a) => r.archives.push(a),
-            Err(e) => {
-                r.issues.push(issue(
-                    "write_failed",
-                    Some(&out),
-                    format!("the export cannot be written: {e}"),
-                    "check the folder given by --out, its rights and the free space",
-                ));
-                return r;
-            }
+        ready.push(Ready::new(&out, &name, target, o.folder)?);
+        ready.last_mut().map_or(Ok(()), |a| a.write(files))
+    });
+    let mut placed: Vec<String> = Vec::new();
+    let done = written.and_then(|()| ready.iter().try_for_each(|a| a.place(&mut placed)));
+    match done {
+        Ok(()) => r.archives = ready.into_iter().map(|a| a.said).collect(),
+        Err(e) => {
+            ready.iter().for_each(Ready::forget);
+            r.issues.push(issue(
+                "write_failed",
+                Some(&out),
+                match placed.as_slice() {
+                    [] => format!("the export cannot be written: {e}"),
+                    // Too late to go back: what they replaced is gone.
+                    p => format!(
+                        "the export stopped half way: {e}. Already replaced by the new one: {}",
+                        p.join(", ")
+                    ),
+                },
+                "check the folder given by --out, its rights and the free space",
+            ));
+            return r;
         }
     }
     r.ok = true;
     r
 }
 
-fn write(
-    out: &Path,
-    name: &str,
-    target: &str,
-    files: &Files,
-    folder: bool,
-) -> std::io::Result<Json> {
-    std::fs::create_dir_all(out)?;
-    let bytes = zip::write(files)?;
-    // Written beside then renamed: a stopped export never leaves half an archive under its name.
-    let part = out.join(format!("{name}.part"));
-    std::fs::write(&part, &bytes)?;
-    std::fs::rename(&part, out.join(name))?;
-    let mut a = json!({ "target": target, "file": out.join(name).to_string_lossy(), "bytes": bytes.len(),
-        "sha256": sha256(&bytes), "files": files.len(), "unpacked": files.values().map(|b| b.len() as u64).sum::<u64>() });
-    if folder {
-        let dir = out.join(target);
-        // Only a folder an export wrote is replaced.
-        if dir.exists() {
-            if !dir.join(MANIFEST).is_file() {
-                return Err(std::io::Error::other(format!(
-                    "{} is there and is no export: nothing was removed",
-                    dir.display()
-                )));
-            }
-            std::fs::remove_dir_all(&dir)?;
+/// An archive written beside its place (`<name>.part`, and `<target>.part/` for its content), then put there.
+struct Ready {
+    part: PathBuf,
+    file: PathBuf,
+    /// The folder of its content, when it is asked.
+    folder: Option<(PathBuf, PathBuf)>,
+    said: Json,
+}
+
+impl Ready {
+    /// The places of an archive; refuses one that something else has taken.
+    fn new(out: &Path, name: &str, target: &str, folder: bool) -> std::io::Result<Ready> {
+        let taken = |at: &Path, is: &str| {
+            Err(std::io::Error::other(format!(
+                "{} is there and is {is}: nothing was removed",
+                at.display()
+            )))
+        };
+        let file = out.join(name);
+        if file.is_dir() {
+            return taken(&file, "a folder");
         }
-        for (path, b) in files {
-            let f = dir.join(path);
-            if let Some(d) = f.parent() {
-                std::fs::create_dir_all(d)?;
+        let folder = folder.then(|| (out.join(format!("{target}.part")), out.join(target)));
+        if let Some((part, dir)) = &folder {
+            // Only a folder an export wrote is replaced.
+            if dir.exists() && !dir.join(MANIFEST).is_file() {
+                return taken(dir, "no export");
             }
-            std::fs::write(f, b)?;
+            // Of a stopped export, or not: nothing in it says so. Its owner removes it.
+            if part.symlink_metadata().is_ok() {
+                return taken(part, "in the way (remove it if a stopped export left it)");
+            }
         }
-        a["folder"] = json!(dir.to_string_lossy());
+        std::fs::create_dir_all(out)?;
+        Ok(Ready {
+            part: out.join(format!("{name}.part")),
+            file,
+            folder,
+            said: json!({ "target": target }),
+        })
     }
-    Ok(a)
+
+    fn write(&mut self, files: &Files) -> std::io::Result<()> {
+        let bytes = zip::write(files)?;
+        std::fs::write(&self.part, &bytes)?;
+        let a = &mut self.said;
+        a["file"] = json!(self.file.to_string_lossy());
+        a["bytes"] = json!(bytes.len());
+        a["sha256"] = json!(sha256(&bytes));
+        a["files"] = json!(files.len());
+        a["unpacked"] = json!(files.values().map(|b| b.len() as u64).sum::<u64>());
+        if let Some((part, dir)) = &self.folder {
+            for (path, b) in files {
+                let f = part.join(path);
+                if let Some(d) = f.parent() {
+                    std::fs::create_dir_all(d)?;
+                }
+                std::fs::write(f, b)?;
+            }
+            a["folder"] = json!(dir.to_string_lossy());
+        }
+        Ok(())
+    }
+
+    /// Puts the archive in its place; `placed` gets what is no longer the old one.
+    fn place(&self, placed: &mut Vec<String>) -> std::io::Result<()> {
+        std::fs::rename(&self.part, &self.file)?;
+        placed.push(self.file.to_string_lossy().into_owned());
+        if let Some((part, dir)) = &self.folder {
+            if dir.exists() {
+                std::fs::remove_dir_all(dir)?;
+            }
+            std::fs::rename(part, dir)?;
+            placed.push(dir.to_string_lossy().into_owned());
+        }
+        Ok(())
+    }
+
+    /// Removes what this export wrote beside: `new` refused a folder that was there before.
+    fn forget(&self) {
+        let _ = std::fs::remove_file(&self.part);
+        if let Some((part, _)) = &self.folder {
+            let _ = std::fs::remove_dir_all(part);
+        }
+    }
 }
