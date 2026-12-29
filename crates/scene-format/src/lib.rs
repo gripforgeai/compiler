@@ -17,6 +17,7 @@
 //! - [`kits`]: the kits a game starts with, checked against what each needs for its target (`kit_required`, one error
 //!   naming every lack): the one check of the gateways, dev.builder and the build.
 //! - [`secret`]: the secret keys of a kit's config (`x-secret`): only a reference `{ "env": … }`, never a value.
+//! - [`private`]: the work kept in a project (notes, plan, idea of the author): the one list of what no player gets.
 //! - [`project`]: the project file checked as a whole, and packed into the `game.json` envelope of the development mode.
 //! - [`ops`]: the edit commands of the site's scene patch (`insert`, `remove`, `transform`, `replace`, `update`) and
 //!   the debugging editor's file of patches, applied to the project with the smallest diff ([`jsontext`]).
@@ -45,6 +46,7 @@ pub mod math;
 pub mod ops;
 pub mod path;
 pub mod place;
+pub mod private;
 pub mod project;
 pub mod registry;
 pub mod requires;

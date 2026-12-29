@@ -240,6 +240,7 @@ fn folder(dir: &Path, f: &Folder, a: &mut Assets) -> Result<(), Vec<Json>> {
         if p.starts_with("tests/")
             || p == "preview.json"
             || p == "provenance.json"
+            || gripforge_scene_format::private::is_private_file(&p)
             || !(ui || p == "LICENSE")
         {
             continue;
@@ -308,6 +309,9 @@ pub(crate) fn collect(
     texts(data, &mut all);
     for s in all {
         let Some(kind) = named(s) else { continue };
+        if gripforge_scene_format::private::is_private_file(s) {
+            continue;
+        }
         let clean = match path_in_project(s) {
             Ok(p) => p,
             // A sentence that ends like a file name is no path.

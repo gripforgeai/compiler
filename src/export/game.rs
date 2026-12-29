@@ -9,11 +9,12 @@ use crate::project::{
 };
 use crate::reach::Reach;
 use gripforge_scene_format::expand::{SCENE_FILES, SCENE_FILE_ISSUES};
+use gripforge_scene_format::private;
+/// Where the exported game.json keeps its scenes as the project wrote them, for the poser (its `SCENE_DOCS`).
+pub use gripforge_scene_format::private::SCENE_TREES;
 use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
 
-/// Where the exported game.json keeps its scenes as the project wrote them, for the poser (its `SCENE_DOCS`).
-pub const SCENE_TREES: &str = "scene_trees";
 /// The development kit that poses the scenes while the game is made: its config goes to the poser.
 const POSED_BY: &str = "dev.builder";
 /// The custom section of a compiled game code with the digest of its sources (crate::crate_gen).
@@ -42,28 +43,14 @@ pub(crate) struct Game {
     /// The files of the project the game uses.
     pub assets: assets::Assets,
     pub warnings: Vec<Json>,
+    /// The places of the project left with its author ([`private::take_out`]).
+    pub left_out: Vec<String>,
 }
 
 fn has(list: &[&str], v: &Json) -> bool {
     v.as_str()
         .or_else(|| v.get("id").and_then(Json::as_str))
         .is_some_and(|id| list.contains(&id))
-}
-
-/// Takes the notes of the editor (`meta`) out of the scenes: help texts, never read by a kit.
-fn without_meta(v: &mut Json) {
-    match v {
-        Json::Array(a) => a.iter_mut().for_each(without_meta),
-        Json::Object(o) => {
-            o.shift_remove("meta");
-            for k in ["nodes", "children"] {
-                if let Some(list) = o.get_mut(k) {
-                    without_meta(list);
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 /// The content of the custom section `name` of a wasm.
@@ -316,7 +303,6 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
     out.extend(off.iter().map(String::as_str));
     remove_kits(&mut game, &out);
     if let Some(p) = game["project"].as_object_mut() {
-        p.shift_remove("meta");
         p.shift_remove("includes");
     }
     if let Some(d) = game
@@ -329,16 +315,14 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
             .cloned()
             .unwrap_or(json!([]));
         d.insert(SCENE_TREES.into(), trees);
-        d.insert(SCENE_FILES.into(), Json::Object(scene_files.clone()));
-        for k in ["scenes", SCENE_TREES] {
-            if let Some(v) = d.get_mut(k) {
-                without_meta(v);
-            }
-        }
-        if let Some(Json::Object(files)) = d.get_mut(SCENE_FILES) {
-            files.values_mut().for_each(without_meta);
-        }
+        d.insert(SCENE_FILES.into(), Json::Object(scene_files));
     }
+    // The scenes as written bring their notes back.
+    let mut left_out: Vec<String> =
+        serde_json::from_value(answer["leftOut"].clone()).unwrap_or_default();
+    left_out.extend(private::take_out(&mut game["project"]));
+    left_out.sort();
+    left_out.dedup();
     let kits: Vec<String> = game
         .pointer("/lock/order")
         .and_then(Json::as_array)
@@ -359,8 +343,8 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
     }
     let hud = crate::hud::own_hud_files(&file, &dir, &mut game);
     let slots = assets::hud_folders(&mut game, &hud);
-    let scan = json!({ "game": game["project"], "trees": resolved.pointer("/data/scenes"), "files": scene_files.values().collect::<Vec<_>>() });
-    let assets = match assets::collect(&dir, &scan, &slots, o.lenient, &mut warnings) {
+    // The project holds its scenes as written too; what only its notes name stays out with them.
+    let assets = match assets::collect(&dir, &game["project"], &slots, o.lenient, &mut warnings) {
         Ok(a) => a,
         Err(mut e) => {
             wrong.append(&mut e);
@@ -411,5 +395,6 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk) -> Result<Game, Vec<Json>> {
         code,
         assets,
         warnings,
+        left_out,
     })
 }

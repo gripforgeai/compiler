@@ -199,3 +199,18 @@ fn the_build_rules_in_nodes_and_with_named_elements() {
         "{msgs:?}"
     );
 }
+
+/// The game.json of a build is published like an export: the work of its author stays in the project.
+#[test]
+fn a_built_game_leaves_the_work_of_its_author() {
+    let mut p = room();
+    p["meta"] = json!({ "prompt": "PRIVATE" });
+    p["data"]["studio"] = json!({ "idea": "PRIVATE" });
+    for op in ["pack", "code"] {
+        let a = run(&req(op, p.clone()));
+        assert_eq!(a["ok"], true, "{a}");
+        assert!(!a["game"].to_string().contains("PRIVATE"), "{op}");
+        let out = a["leftOut"].as_array().unwrap();
+        assert!(out.contains(&json!("data.studio")) && out.contains(&json!("meta")));
+    }
+}

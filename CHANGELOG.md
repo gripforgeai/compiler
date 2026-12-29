@@ -1,5 +1,13 @@
 # Changes
 
+## [Unreleased]
+
+- **A published game never holds the work of its author.** The idea, plan and chat an editor keeps in `data.studio`, the
+  mark and notes of its rules (`data.scripts[].rune`, `.meta`) went into the `game.json` of an export, and `meta` too into the one of a
+  build. One list says what is private (`crates/scene-format/src/private.rs`), read by the packing, the export and `--check`, which refuses an
+  archive that holds some (`private_in_export`; an archive exported before may be refused: export it again). The project is
+  not changed. `export --json` answers the places left out (`leftOut`), never a value.
+
 ## [0.2.0]
 
 - **`gripforge-build export`: a project becomes a playable archive, nothing compiled** (`src/export/`). Target `web`: the
