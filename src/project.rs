@@ -111,11 +111,33 @@ pub fn read_json(file: &Path, code: &str) -> Result<Json, BuildError> {
 /// A project file, a file it includes or a scene file it names: JSON with comments, read by the format's one reader
 /// (`gripforge_scene_format::parse_project`), or a build error that says where it is not (line and column).
 pub fn read_project(file: &Path, code: &str) -> Result<Json, BuildError> {
-    parsed(
-        file,
-        code,
-        gripforge_scene_format::parse_project(&read_text(file, file, code)?),
-    )
+    read_project_in(file, file, code, None, &mut Vec::new())
+}
+
+/// [`read_project`], the file said `shown` in an error; its keys written twice go in `said`, `named` the file they are
+/// in (`None`: the project file).
+pub fn read_project_in(
+    file: &Path,
+    shown: &Path,
+    code: &str,
+    named: Option<&str>,
+    said: &mut Vec<Json>,
+) -> Result<Json, BuildError> {
+    let text = read_text(file, shown, code)?;
+    let v = parsed(shown, code, gripforge_scene_format::parse_project(&text))?;
+    for field in gripforge_scene_format::jsontext::duplicate_keys(&text) {
+        let mut i = json!({ "level": "warning", "code": "key_duplicate" });
+        if let Some(f) = named {
+            i["file"] = json!(f);
+        }
+        i["message"] = json!(format!(
+            "{field} is written twice in the same object: only the last one is read"
+        ));
+        i["field"] = json!(field);
+        i["fix"] = json!("keep one of the two");
+        said.push(i);
+    }
+    Ok(v)
 }
 
 /// The text of `file`, said `shown` when it cannot be read.
@@ -151,7 +173,11 @@ fn parsed(file: &Path, code: &str, r: serde_json::Result<Json>) -> Result<Json, 
 /// nothing new, as the development mode calls it (devGame, core/gateway-web/dev-project.mjs `resolveProject` of the
 /// kits repository). A path from a root alias (`#tests/…`) is read from the root (`path::on_disk`). A file that is not
 /// there is left out: the resolution says `include_missing` with the entry. A path out of reach is refused.
-pub fn included_files(project: &Json, reach: &Reach) -> Result<Map<String, Json>, BuildError> {
+pub fn included_files(
+    project: &Json,
+    reach: &Reach,
+    said: &mut Vec<Json>,
+) -> Result<Map<String, Json>, BuildError> {
     let mut files = Map::new();
     let mut tried = std::collections::BTreeSet::new();
     check_written("", project)?;
@@ -169,7 +195,7 @@ pub fn included_files(project: &Json, reach: &Reach) -> Result<Map<String, Json>
             return Ok(files);
         }
         for m in ask {
-            if let Some(v) = read_named(project, &files, reach, &m)? {
+            if let Some(v) = read_named(project, &files, reach, &m, said)? {
                 check_written(&m, &v)?;
                 files.insert(m.clone(), v);
             }
@@ -182,15 +208,19 @@ pub fn included_files(project: &Json, reach: &Reach) -> Result<Map<String, Json>
 /// project resolved names ([`scene_files`]). `dir`, the folder of the project, is all it may read;
 /// [`project_files_in`] takes the folders the caller gives.
 pub fn project_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, BuildError> {
-    project_files_in(project, &Reach::project(dir))
+    project_files_in(project, &Reach::project(dir), &mut Vec::new())
 }
 
-/// [`project_files`], within `reach`.
-pub fn project_files_in(project: &Json, reach: &Reach) -> Result<Map<String, Json>, BuildError> {
-    let mut files = included_files(project, reach)?;
+/// [`project_files`], within `reach`; the keys written twice in these files go in `said`.
+pub fn project_files_in(
+    project: &Json,
+    reach: &Reach,
+    said: &mut Vec<Json>,
+) -> Result<Map<String, Json>, BuildError> {
+    let mut files = included_files(project, reach, said)?;
     let read = |p: &str| files.get(p).cloned();
     let (resolved, _) = include::resolve_project(project, &read);
-    let scenes = scene_files_in(project, &resolved, &files, reach)?;
+    let scenes = scene_files_in(project, &resolved, &files, reach, said)?;
     for (k, v) in scenes {
         files.entry(k).or_insert(v);
     }
@@ -199,7 +229,8 @@ pub fn project_files_in(project: &Json, reach: &Reach) -> Result<Map<String, Jso
 
 /// The scene files a project still names (`data.scenes[].file`, scene nodes' `scene`), read from beside it.
 pub fn scene_files(project: &Json, dir: &Path) -> Result<Map<String, Json>, BuildError> {
-    scene_files_in(project, project, &Map::new(), &Reach::project(dir))
+    let reach = Reach::project(dir);
+    scene_files_in(project, project, &Map::new(), &reach, &mut Vec::new())
 }
 
 /// The scene files `project` names once its includes are resolved. `written` and `included`: the files as written, to
@@ -209,6 +240,7 @@ fn scene_files_in(
     project: &Json,
     included: &Map<String, Json>,
     reach: &Reach,
+    said: &mut Vec<Json>,
 ) -> Result<Map<String, Json>, BuildError> {
     let mut files = Map::new();
     let carried = project
@@ -235,7 +267,7 @@ fn scene_files_in(
         if files.contains_key(&path) || carried.contains_key(&path) {
             continue;
         }
-        let Some(v) = read_named(written, &known, reach, &path)? else {
+        let Some(v) = read_named(written, &known, reach, &path, said)? else {
             continue; // the core says scene_file_missing, with the node that names it
         };
         walk(&v, &mut todo);
@@ -251,19 +283,14 @@ fn read_named(
     files: &Map<String, Json>,
     reach: &Reach,
     path: &str,
+    said: &mut Vec<Json>,
 ) -> Result<Option<Json>, BuildError> {
     match reach.declared(path) {
         Ok(None) => Ok(None),
         Ok(Some(real)) => {
             // Said as the project names it, read where it really is.
             let shown = gripforge_scene_format::path::on_disk(reach.dir(), path);
-            let text = read_text(&real, &shown, "file_not_json")?;
-            parsed(
-                &shown,
-                "file_not_json",
-                gripforge_scene_format::parse_project(&text),
-            )
-            .map(Some)
+            read_project_in(&real, &shown, "file_not_json", Some(path), said).map(Some)
         }
         Err(why) => {
             let all =

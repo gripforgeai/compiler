@@ -29,7 +29,7 @@ fn an_include_from_the_root_is_read_from_the_root_of_the_repository() {
     assert_eq!(e["code"], "path_refused", "{e}");
     assert_eq!(e["field"], "includes[0].file", "{e}");
     let reach = Reach::with(&demo, std::slice::from_ref(&base)).unwrap();
-    let files = project_files_in(&project, &reach).unwrap();
+    let files = project_files_in(&project, &reach, &mut Vec::new()).unwrap();
     assert_eq!(files.get("#tests/salles/banc.gripforge"), Some(&salle));
     assert_eq!(files.get("#tests/salles/scenes/room.json"), Some(&room));
     std::fs::remove_dir_all(&base).unwrap();

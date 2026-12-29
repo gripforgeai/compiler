@@ -15,7 +15,9 @@
 use crate::access::resolve;
 use crate::crate_gen::{sdk_of, write_crate, GAME_MODULE};
 use crate::json::pretty;
-use crate::project::{project_file, project_files_in, project_kits, read_project, BuildError};
+use crate::project::{
+    project_file, project_files_in, project_kits, read_project, read_project_in, BuildError,
+};
 use crate::reach::{normalize, refused, Reach};
 use serde_json::{json, Map, Value as Json};
 use std::path::{Path, PathBuf};
@@ -90,10 +92,12 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     };
     let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     let t0 = Instant::now();
+    // The keys written twice, in the project and the files it includes: a build accepts no guess.
+    let mut twice = Vec::new();
     let read = (|| -> Result<_, BuildError> {
         let reach = Reach::with(&dir, &o.roots)?;
-        let project = read_project(&file, "file_not_json")?;
-        let files = project_files_in(&project, &reach)?;
+        let project = read_project_in(&file, &file, "file_not_json", None, &mut twice)?;
+        let files = project_files_in(&project, &reach, &mut twice)?;
         crate::hud::check(&reach, &file)?;
         let folders = project_kits(o.kits_path.as_deref(), &reach)?;
         let kits: Vec<Json> = folders.iter().map(|(_, k)| k.clone()).collect();
@@ -123,9 +127,17 @@ pub fn build(o: &BuildOptions) -> BuildResult {
         &json!({ "op": op, "project": project, "files": files, "kits": kits, "lenient": o.lenient, "targets": targets }),
     );
     steps.push(json!({ "name": if o.check { "check" } else { "check+generate" }, "ms": t0.elapsed().as_millis() as u64, "errors": answer["errors"].as_u64().unwrap_or(0), "targets": targets }));
-    let issues: Vec<Json> = answer["issues"].as_array().cloned().unwrap_or_default();
+    let mut issues: Vec<Json> = answer["issues"].as_array().cloned().unwrap_or_default();
+    let guessed = !o.lenient && !twice.is_empty();
+    if guessed {
+        for i in &mut twice {
+            i["level"] = json!("error");
+            i["promoted"] = json!(true);
+        }
+    }
+    issues.append(&mut twice);
     let mut r = failed(issues, steps, Some(&file));
-    if answer["ok"] != true {
+    if answer["ok"] != true || guessed {
         return r;
     }
     // The accessor of each kit of the built game: its lock (a build), else the kits the project installs (a check);
@@ -307,7 +319,7 @@ pub fn resolved(o: &BuildOptions) -> Json {
         let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
         let reach = Reach::with(&dir, &o.roots)?;
         let project = read_project(&file, "file_not_json")?;
-        let files = project_files_in(&project, &reach)?;
+        let files = project_files_in(&project, &reach, &mut Vec::new())?;
         let kits: Vec<Json> = project_kits(o.kits_path.as_deref(), &reach)?
             .into_iter()
             .map(|(_, k)| k)

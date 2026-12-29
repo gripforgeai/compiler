@@ -57,6 +57,10 @@
     repository) needs the new option `--root <dir>` (repeatable), given by who runs the compiler.
   - The Rust of `sources` is read as the language writes it: a `'"'` or a raw string no longer hides what follows.
 
+- **A key written twice in one object is refused** (`key_duplicate`; a warning with `--lenient`), in the project, a file it
+  includes or a scene file: the last value won without a word. The validator of the format in the kits repository
+  (`project-schema --validate`) already says it.
+
 - **The asset themes of core.webui are found like a slot's asset** (module-kits#2728, decision of Damien 02/12: two
   embedded themes, the others as asset HUD): `themePreset: "<id>@<range>"` and each entry of `themes` of core.webui's
   config that names an asset without `file` get the project's folder of that asset (`.build/hud/<id>/`, then `hud/<id>/`

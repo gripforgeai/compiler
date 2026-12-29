@@ -299,6 +299,7 @@ kept as written, never read, never an error.
 | `kits_incompatible` | a `kit.api.json` of another schema |
 | `path_refused` | a path of the project leads out of its folder ([what a project may read](#what-a-project-may-read)) |
 | `root_missing` | a folder given by `--root` is not there |
+| `key_duplicate` | a key written twice in one object of the project, of a file it includes or of a scene file: the readers keep the last one without a word (a warning with `--lenient`) |
 | `file_not_json`, `project_missing` | the project or a file cannot be read, with the line and column |
 | `generator_missing`, `generator_failed` | the generator refuses the project |
 | `write_failed` | the output folder cannot be written |
