@@ -219,6 +219,32 @@ is a choice to make, not a surprise. HTTP client: `ureq` (rustls).
 
 Never edit `.build/` by hand: change `project.gripforge` and generate again.
 
+## Export: a playable archive
+
+```sh
+gripforge-build export my-game --sdk <folder of an SDK>     # my-game/.build/export/<id>-<version>-web.zip
+gripforge-build export --check my-game.zip                  # is it an export, whole, and only that?
+```
+
+Nothing is compiled: the archive takes the kits, the page and the web player (WebGPU and WebGL2) already built in the
+SDK, and adds `game/game.json` with the files the game's data name. Unpacked, the folder plays at any address of a plain
+file server, from `web/index.html`. Options: `--out`, `--folder` (the unpacked folder too), `--version`, `--commit`,
+`--lenient` (a missing file is a warning), `--json`.
+
+| In the archive | What it is |
+|---|---|
+| `export.json` | `gripforge.export/1`: game, SDK, kits, target, entry, and the size and SHA-256 of every other file |
+| `NOTICES.md` | the kits, the licences of the interfaces, the project's `CREDITS.md` and `LICENSE` |
+| `game/` | `game.json` and `assets/`; never a file nothing names, a hidden file, a `meta` note, nor a source |
+| `kits/`, `web/` | the modules of the kits the game installs; the page and the player |
+
+A game with its own Rust (`sources`) needs its compiled module: `--game-module <dir>` (default `.build/dev/web` of the
+project), refused when it was compiled from other sources. Only the target `web` exists today.
+
+`--check` refuses a content that differs from the manifest, a path out of the folder, a link, two names that are one on
+another system, a compression bomb, an unexpected or disguised kind of file, a program, a development kit. It says the
+archive is whole, not who made it. Exit code: 0 done or accepted, 1 refused, 2 a wrong command line.
+
 ## Errors
 
 A build accepts no guess: every warning of the tolerant validator becomes an error (`promoted: true`). Four kinds stay
@@ -270,6 +296,7 @@ kept as written, never read, never an error.
 | `kits_incompatible` | a `kit.api.json` of another schema |
 | `file_not_json`, `project_missing` | the project or a file cannot be read, with the line and column |
 | `generator_missing`, `generator_failed` | the generator refuses the project |
+| `asset_missing`, `lfs_pointer`, `path_refused`, `hud_missing`, `hud_not_built`, `kit_version`, `game_main_missing`, `game_main_stale`, `sdk_missing`, `sdk_incomplete`, `target_not_ready` | `export` only: what the archive cannot take, or the SDK does not have |
 | `write_failed` | the output folder cannot be written |
 | `source_missing`, `source_outside`, `source_duplicate`, `source_not_rust`, `sources_invalid`, `source_name_invalid`, `source_unreadable`, `source_mod_undeclared` | a file of `sources` that cannot be a module of game.main ([the table](docs/sources.md#errors)) |
 | `sources_module_missing`, `sources_module_ambiguous` | no source declares the module of the game (`pub struct X;` + `impl KitModule for X`), or several |

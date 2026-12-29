@@ -25,6 +25,8 @@ gripforge-sources-digest = { path = "crates/sources-digest", version = "0.1.1" }
 ureq = "2"
 sha2 = "0.10"
 base64 = "0.22"
+# The archives of an export (src/export/zip.rs): deflate in Rust, and the checksum of a zip.
+flate2 = "1"
 
 [workspace]
 members = [".", "crates/scene-format", "crates/sources-digest"]

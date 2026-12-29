@@ -4,12 +4,13 @@
 //!
 //!   gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--sdk <dir>] [--sdk-rev <rev>]
 //!                   [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]
+//!   gripforge-build export …    a playable archive from an SDK already built, nothing compiled (crate::export)
 
 use crate::build::{build, BuildOptions};
 use serde_json::Value as Json;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--sdk <dir>] [--sdk-rev <rev>] [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]";
+pub const USAGE: &str = "usage: gripforge-build [<project.gripforge | folder>] [--out <dir>] [--kits-path <dir>] [--sdk <dir>] [--sdk-rev <rev>] [--check | --resolve] [--target <target>]... [--dev] [--lenient] [--json] [--compress-textures | --no-compress-textures] [--compress-textures-url <url>]\n       gripforge-build export --help";
 
 /// What a command line asks.
 #[derive(Debug, Default, PartialEq)]
@@ -67,6 +68,9 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
 
 /// Runs the command; answers its exit code.
 pub fn main(argv: &[String], out: &mut dyn FnMut(&str), err: &mut dyn FnMut(&str)) -> i32 {
+    if let Some(("export", rest)) = argv.split_first().map(|(a, r)| (a.as_str(), r)) {
+        return crate::export::cli::main(rest, out, err);
+    }
     let a = match parse(argv) {
         Ok(a) => a,
         Err(e) => {

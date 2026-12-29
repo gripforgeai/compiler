@@ -2,6 +2,15 @@
 
 ## [Unreleased] (0.1.2)
 
+- **`gripforge-build export`: a project becomes a playable archive, nothing compiled** (`src/export/`). Target `web`: the
+  kits, the page and the player already built in an SDK (`--sdk`), the game's data and the files they name, in one zip
+  `gripforge.export/1` whose `export.json` gives the size and SHA-256 of every file. Same project, same SDK: same bytes.
+  Every address in it is relative. Refused, nothing written: a missing file, a Git LFS pointer, a link, a path out of the
+  project, a kit at another version than the SDK's, a game with its own Rust whose compiled module is not given
+  (`--game-module`) or is not of its sources. The desktop and server targets answer `target_not_ready`.
+- **`gripforge-build export --check <file.zip>`**: is an archive an export, and only that. For an archive received too:
+  nothing is written nor run.
+
 - **No secret in project.gripforge, recommended** (module-kits docs/design/sides.md § 3.3, step 9; decision of
   Damien of 09/12: recommended, never forbidden). A kit marks a key of its `configSchema` secret with `"x-secret": true` (name to be validated);
   such a key should hold only a reference, `{ "env": "<VARIABLE>" }` (one key, a name in `[A-Z_][A-Z0-9_]*`), that the
