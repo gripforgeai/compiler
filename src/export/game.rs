@@ -7,7 +7,7 @@ use crate::core::{DEBUG_KIT, DEV_KITS, GAME_MODULE};
 use crate::project::{
     absolute, project_file, project_files_in, read_json, read_project_in, BuildError,
 };
-use crate::reach::Reach;
+use crate::reach::{with_roots, Reach};
 use gripforge_scene_format::expand::{SCENE_FILES, SCENE_FILE_ISSUES};
 use gripforge_scene_format::private;
 /// Where the exported game.json keeps its scenes as the project wrote them, for the poser (its `SCENE_DOCS`).
@@ -126,7 +126,7 @@ fn code(
         .then(|| folder.clone())
         .into_iter()
         .collect();
-    let reach = Reach::with(dir, &given).map_err(|BuildError(i)| vec![i])?;
+    let reach = with_roots(dir, &given).map_err(|BuildError(i)| vec![i])?;
     if let Some(p) = reach.first_out(&folder, &[]) {
         return Err(vec![assets::refused(&p, "leads out of the project".into())]);
     }

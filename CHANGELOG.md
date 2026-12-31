@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+- **The rule of what a project may read is the format's** (`gripforge-scene-format`, `reach`): any reader of a disk can call it
+  instead of writing its own (the native player of the kits repository). `gripforge-build` answers the same, but for one case: the
+  `package.json` of a folder given by `--root` (next line).
 - **The `package.json` of a project is read only when it is a file of the project.** One that is a link out of the folder
   was followed to place a root alias (`#tests/…`): it is refused like the other paths (`path_refused`, with the path as written). A
-  link that stays in the project is read. The `package.json` of a repository above the project is read as before.
+  link that stays in the project is read. The same holds for a folder given by `--root`, however that folder is
+  reached. A `package.json` above the project and out of these folders is read as before.
 - **`--check` says what an export would refuse**: a model, an image, a sound or the folder of an interface named out of the project,
   behind a link or with a name some system does not take is a warning of the check and of the build (`path_refused`, the field and the
   path as written), by the judgement of the export itself. `--root` changes nothing to it: an export has no such option.
