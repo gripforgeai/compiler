@@ -15,6 +15,7 @@
 //! their place in the format ([`LATER`]) and are refused here for now.
 
 mod assets;
+pub(crate) use assets::outside;
 pub mod check;
 pub mod cli;
 mod game;

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **The `package.json` of a project is read only when it is a file of the project.** One that is a link out of the folder
+  was followed to place a root alias (`#tests/…`): it is refused like the other paths (`path_refused`, with the path as written). A
+  link that stays in the project is read. The `package.json` of a repository above the project is read as before.
+- **`--check` says what an export would refuse**: a model, an image, a sound or the folder of an interface named out of the project
+  is a warning of the check and of the build (`path_refused`, the field and the path as written). Nothing said for a folder given by `--root`.
 - **`gripforge-build export --target server-linux-x86_64`**: the game alone, checked and packed for the target `server`, for a machine that
   has the player and the kits of the SDK and plays it without a window. `--target web,server-linux-x86_64` writes both archives or
   none, a full disk included; `--check` reads both. The archive for `web` does not change. A game with its own Rust answers `target_not_ready`.

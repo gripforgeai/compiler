@@ -63,6 +63,17 @@ fn edit(game: &Path, change: impl FnOnce(&mut Json)) {
     std::fs::write(&f, serde_json::to_string_pretty(&p).unwrap()).unwrap();
 }
 
+/// A `core.webui` among the kits the project brings.
+fn web_kit(game: &Path) {
+    let api = json!({ "schema": "gripforge.kit-api/1", "id": "core.webui", "version": "1.0.0", "requires": [], "dependencies": [],
+        "provides": [], "methods": [], "events": [], "hooks": [], "views": [], "shared": [] });
+    write(&game.join("kits/core_webui/kit.api.json"), &api.to_string());
+    write(
+        &game.join("kits/core_webui/access/rust/Cargo.toml"),
+        "[package]\nname = \"gripforge-kit-access-core-webui\"\nversion = \"1.0.0\"\n",
+    );
+}
+
 fn asked(game: &Path, check: bool) -> BuildResult {
     build(&BuildOptions {
         project: Some(game.to_path_buf()),
@@ -200,6 +211,118 @@ fn a_refusal_does_not_say_whether_the_file_is_there() {
             .replace(there, "<file>")
     };
     assert_eq!(said("part.gripforge"), said("no-such.gripforge"));
+}
+
+/// A model, an image or the folder of an interface out of the project: a build does not read it, an export refuses it. The
+/// check says it, as a warning (a demo of a repository names shared models), and not once the folder is given.
+#[test]
+fn the_check_says_what_an_export_would_refuse() {
+    let (game, out) = room("named-out");
+    web_kit(&game);
+    let warned = |roots: Vec<PathBuf>| {
+        let r = build(&BuildOptions {
+            project: Some(game.clone()),
+            check: true,
+            roots,
+            ..Default::default()
+        });
+        assert!(r.ok, "{:?}", r.issues);
+        let one = |i: &Json| {
+            assert_eq!(i["level"], "warning", "{i}");
+            assert_eq!(i["code"], "path_refused", "{i}");
+            let text = |k: &str| i[k].as_str().unwrap_or("").to_string();
+            assert!(text("message").contains("export"), "{i}");
+            (text("file"), text("field"), text("message"))
+        };
+        r.issues.iter().map(one).collect::<Vec<_>>()
+    };
+    assert_eq!(warned(vec![]), [], "its own models are said nothing of");
+    edit(&game, |p| {
+        p["data"]["looks"] = json!({ "a": "../outside/a.glb", "b": "../outside/a.glb", "c": "models/no-such.glb",
+            "said": "See ../outside/a.png", "far": "https://example.org/a.png" });
+        // The notes of the author go in no game.
+        p["data"]["studio"] = json!({ "drawn": "../outside/note.png" });
+        p["data"]["scenes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": "more", "role": "level", "file": "more.json" }));
+        p["installed"].as_array_mut().unwrap().push(
+            json!({ "id": "core.webui", "config": { "hud": { "game/x": { "file": "../outside/hud/" } } } }),
+        );
+    });
+    write(
+        &game.join("more.json"),
+        r#"{ "nodes": [{ "name": "Sky", "type": "model", "model": { "asset": "models/crate.glb" }, "kits": { "game.engine": { "icon": "../outside/sky.png" } } }] }"#,
+    );
+    let said = warned(vec![]);
+    for (file, field, path) in [
+        ("", "data.looks.a", "../outside/a.glb"),
+        (
+            "more.json",
+            "nodes[0].kits.game.engine.icon",
+            "../outside/sky.png",
+        ),
+        ("", "installed.core.webui.config", "../outside/hud"),
+    ] {
+        let there = said
+            .iter()
+            .filter(|s| s.0 == file && s.1 == field && s.2.contains(&format!("{path:?}")));
+        assert_eq!(there.count(), 1, "{path}: {said:?}");
+    }
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert_eq!(warned(vec![out]), [], "the folder is given");
+}
+
+/// The package.json of a project is a file of the project: a link out of it is refused, not followed, with the path as
+/// written. A link that stays in the project is read.
+#[cfg(unix)]
+#[test]
+fn the_package_json_of_a_project_is_its_own() {
+    let (game, out) = room("alias-link");
+    let text = r##"{ "imports": { "#tests/*": "./shared/*" } }"##;
+    write(&out.join("package.json"), text);
+    write(&game.join("config/package.json"), text);
+    write(
+        &game.join("shared/part.gripforge"),
+        "{ \"variables\": { \"lamp\": true } }",
+    );
+    edit(&game, |p| {
+        p["includes"] = json!([{ "file": "#tests/part.gripforge", "as": "x" }])
+    });
+    let link = |to: &str| {
+        let at = game.join("package.json");
+        let _ = std::fs::remove_file(&at);
+        std::os::unix::fs::symlink(to, at).unwrap();
+    };
+    link("../outside/package.json");
+    refused(&game, "path_refused", "includes[0].file");
+    unresolved(&game, "includes[0].file");
+    let said = asked(&game, true).issues[0].to_string();
+    assert!(said.contains("#tests/part.gripforge"), "{said}");
+    link("config/package.json");
+    let r = asked(&game, true);
+    assert!(r.ok, "{:?}", r.issues);
+    // The interface of an included file reads the package.json beside that file first.
+    write(
+        &game.join("parts/a.gripforge"),
+        r##"{ "includes": [{ "file": "#tests/part.gripforge" }] }"##,
+    );
+    edit(&game, |p| {
+        p["includes"] = json!([{ "file": "parts/a.gripforge", "as": "a" }])
+    });
+    let r = asked(&game, true);
+    assert!(r.ok, "{:?}", r.issues);
+    std::os::unix::fs::symlink(
+        "../../outside/package.json",
+        game.join("parts/package.json"),
+    )
+    .unwrap();
+    refused(&game, "path_refused", "includes");
+    assert_eq!(
+        asked(&game, true).issues[0]["file"],
+        "parts/a.gripforge",
+        "the file that names it"
+    );
 }
 
 /// An alias of the root is read where the package.json of the project says, never out of the project.
@@ -371,13 +494,7 @@ mod links {
 fn an_asset_hud_stays_in_the_project() {
     let (game, out) = room("hud");
     write(&out.join("panel/passport.json"), "{}");
-    let api = json!({ "schema": "gripforge.kit-api/1", "id": "core.webui", "version": "1.0.0", "requires": [], "dependencies": [],
-        "provides": [], "methods": [], "events": [], "hooks": [], "views": [], "shared": [] });
-    write(&game.join("kits/core_webui/kit.api.json"), &api.to_string());
-    write(
-        &game.join("kits/core_webui/access/rust/Cargo.toml"),
-        "[package]\nname = \"gripforge-kit-access-core-webui\"\nversion = \"1.0.0\"\n",
-    );
+    web_kit(&game);
     edit(&game, |p| {
         p["installed"].as_array_mut().unwrap().push(
             json!({ "id": "core.webui", "config": { "hud": { "game/x": { "asset": "../../outside/panel@^1" } } } }),

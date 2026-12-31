@@ -3,7 +3,10 @@
 //! LFS pointer is refused, never followed nor copied.
 
 use super::{issue, zip::path_problem, Files, LFS};
-use serde_json::Value as Json;
+use crate::project::BuildError;
+use crate::reach::Reach;
+use gripforge_scene_format::{expand::SCENE_FILES, private};
+use serde_json::{json, Map, Value as Json};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -124,6 +127,80 @@ fn texts<'a>(v: &'a Json, out: &mut BTreeSet<&'a str>) {
         }),
         _ => {}
     }
+}
+
+/// Every text under `v` with the field it is written in (a key: the field it names).
+fn texts_at(v: &Json, at: &str, out: &mut Vec<(String, String)>) {
+    match v {
+        Json::String(s) => out.push((at.to_string(), s.clone())),
+        Json::Array(a) => a
+            .iter()
+            .enumerate()
+            .for_each(|(i, x)| texts_at(x, &format!("{at}[{i}]"), out)),
+        Json::Object(o) => {
+            for (k, x) in o {
+                let field = if at.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{at}.{k}")
+                };
+                out.push((field.clone(), k.clone()));
+                texts_at(x, &field, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What a check says early: the files and the folders of an interface the data name out of `reach`. A build does not read
+/// them and writes their path as it is, an export refuses them ([`collect`]): warnings, each path once. `project` is
+/// resolved, `scenes` are the scene files it names; what an export leaves out is not looked at.
+pub(crate) fn outside(
+    reach: &Reach,
+    project: &Json,
+    scenes: &Map<String, Json>,
+    left_out: &[&str],
+) -> Vec<Json> {
+    let mut project = project.clone();
+    if let Some(a) = project.get_mut("installed").and_then(Json::as_array_mut) {
+        let out = |k: &Json| k["id"].as_str().is_some_and(|id| left_out.contains(&id));
+        a.retain(|k| k["enabled"] != false && !out(k));
+    }
+    private::take_out(&mut project);
+    let mut found: Vec<(Option<&str>, String, String)> = Vec::new();
+    let mut add = |file, doc: &Json| {
+        let mut all = Vec::new();
+        texts_at(doc, "", &mut all);
+        all.retain(|(_, s)| named(s).is_some() && !private::is_private_file(s) && !s.contains(' '));
+        found.extend(all.into_iter().map(|(field, s)| (file, field, s)));
+    };
+    add(None, &project);
+    for (path, doc) in scenes {
+        if doc.get("nodes").is_some() && doc.get("installed").is_none() {
+            // The notes of a scene are taken out where a project carries its scenes.
+            let mut carried = json!({ "data": { SCENE_FILES: { "it": doc } } });
+            private::take_out(&mut carried);
+            add(Some(path.as_str()), &carried["data"][SCENE_FILES]["it"]);
+        }
+    }
+    let mut game = json!({ "project": project });
+    for f in hud_folders(&mut game, &[]) {
+        found.push((None, "installed.core.webui.config".into(), f.from));
+    }
+    let mut seen = BTreeSet::new();
+    let mut said = Vec::new();
+    for (file, field, path) in found {
+        let Err(why) = reach.declared(&path) else {
+            continue;
+        };
+        if seen.insert(path.clone()) {
+            let BuildError(mut i) = crate::reach::refused(file, &field, &path, why);
+            i["level"] = json!("warning");
+            i["message"] = json!(format!("{path:?} {why}: an export refuses it"));
+            said.push(i);
+        }
+    }
+    said
 }
 
 /// The path a text of the data gives to a file of the game, or `None` for any other text.

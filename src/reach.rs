@@ -74,10 +74,21 @@ impl Reach {
             return Err(why);
         }
         self.at(&if path.starts_with('#') {
-            gripforge_scene_format::path::on_disk(&self.dir, path)
+            self.aliased(&self.dir, path)?
         } else {
             self.base.join(path)
         })
+    }
+
+    /// Where a root alias (`#tests/…`) written in a file of the folder `from` leads, not judged yet ([`Reach::at`]).
+    /// The `package.json` that says it is a file like the others: one of the project that leads out of it is refused.
+    /// Above the project it is the repository's, not the project's to choose: only where its alias leads counts.
+    pub fn aliased(&self, from: &Path, path: &str) -> Result<PathBuf, &'static str> {
+        let (from, dir) = (normalize(from), normalize(&self.dir));
+        for d in from.ancestors().take_while(|d| d.starts_with(&dir)) {
+            self.at(&d.join("package.json"))?;
+        }
+        Ok(gripforge_scene_format::path::on_disk(&from, path))
     }
 
     /// The same for a place of the disk already made from the project (a file found in its folder, a kit it brings).
