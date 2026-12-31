@@ -198,7 +198,7 @@ of the file, links resolved:
 
 | What the project gives | Refused with |
 |---|---|
-| `includes[].file` (at any depth), `data.scenes[].file`, the `scene` of a node, the target of a root alias (`#tests/…`) in its `package.json`, the id of an asset HUD, `project.gripforge` itself when it is a link | `path_refused` |
+| `includes[].file` (at any depth), `data.scenes[].file`, the `scene` of a node, the target of a root alias (`#tests/…`) in its `package.json`, the id of an asset HUD, `project.gripforge` or that `package.json` when it is a link that leads out | `path_refused` |
 | the kits it brings (`kits/`, `.gripforge/kits/`): `kit.api.json` and every file of `access/rust/` | `path_refused` |
 | a `.build/` it brings, with links to elsewhere: a build would write there | `path_refused` |
 | a GLB behind a link, with `--compress-textures`: never read, never sent | `path_refused` (warning) |
@@ -208,7 +208,9 @@ of the file, links resolved:
 
 The message names the field and the path as written, says the same thing whether the file is there or not, and never
 shows what a file holds. A model, a texture or a sound named in the data is not read by a build: its path goes into
-`game.json` as written.
+`game.json` as written. An export carries these files, and refuses one out of the project, behind a link, or whose name some
+system does not take (an image, a model, the folder of an interface): `--check` and a build say it at once (`path_refused`, a
+warning), even for a folder given by `--root`, an option an export does not have.
 
 The last two are said early, on the text of the code: a macro can get around them. What proves that a compiled game holds
 nothing of the machine is the check of what rustc read, after cargo (below).
@@ -218,6 +220,9 @@ A demo that reads a shared part of its repository needs the folder opened by who
 ```sh
 gripforge-build path/to/repository/demos/one --root path/to/repository
 ```
+
+A root alias is looked for in the `package.json` of the project, then of the folders above it (a repository of several
+games): reading there says only where the alias leads, and that place needs `--root` like any other.
 
 `--root` opens the data only: the game's code (`sources`) stays in its project.
 

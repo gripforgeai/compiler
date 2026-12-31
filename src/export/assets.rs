@@ -3,8 +3,9 @@
 //! LFS pointer is refused, never followed nor copied.
 
 use super::{issue, zip::path_problem, Files, LFS};
-use serde_json::Value as Json;
-use std::collections::BTreeSet;
+use gripforge_scene_format::{expand::SCENE_FILES, private};
+use serde_json::{json, Map, Value as Json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 pub const MODELS: &[&str] = &["glb"];
@@ -111,19 +112,119 @@ fn take(dir: &Path, path: &str) -> Result<Vec<u8>, Json> {
     Ok(bytes)
 }
 
-/// Every text of a JSON value, its keys too.
-fn texts<'a>(v: &'a Json, out: &mut BTreeSet<&'a str>) {
+/// Every text under `v`, its keys too, with the first field it is written in (a key: the field it names).
+fn texts(v: &Json, at: &str, out: &mut BTreeMap<String, String>) {
     match v {
         Json::String(s) => {
-            out.insert(s);
+            out.entry(s.clone()).or_insert_with(|| at.to_string());
         }
-        Json::Array(a) => a.iter().for_each(|x| texts(x, out)),
-        Json::Object(o) => o.iter().for_each(|(k, x)| {
-            out.insert(k);
-            texts(x, out);
-        }),
+        Json::Array(a) => a
+            .iter()
+            .enumerate()
+            .for_each(|(i, x)| texts(x, &format!("{at}[{i}]"), out)),
+        Json::Object(o) => {
+            for (k, x) in o {
+                let field = if at.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{at}.{k}")
+                };
+                out.entry(k.clone()).or_insert_with(|| field.clone());
+                texts(x, &field, out);
+            }
+        }
         _ => {}
     }
+}
+
+/// The file of the project a text of the data asks for: its kind and its path in normal form, or why an export refuses it.
+/// `None`: the text names no file an export carries.
+fn asked(dir: &Path, s: &str) -> Option<Result<(String, String), Json>> {
+    let kind = named(s)?;
+    if private::is_private_file(s) {
+        return None;
+    }
+    let clean = match path_in_project(s) {
+        Ok(p) => p,
+        // A sentence that ends like a file name is no path.
+        Err(_) if s.contains(' ') => return None,
+        Err(m) => return Some(Err(refused(Path::new(s), m))),
+    };
+    // Refused before anything is asked of the file: the answer never tells whether one is there, behind a link.
+    match inside(dir, &dir.join(&clean)) {
+        Err(m) => Some(Err(refused(Path::new(s), m))),
+        Ok(f) if clean.contains(' ') && !f.is_file() => None,
+        Ok(_) => Some(Ok((kind, clean))),
+    }
+}
+
+/// The folder of an interface, or why an export refuses it.
+fn asked_folder(dir: &Path, from: &str) -> Result<PathBuf, Json> {
+    let root = dir.join(from);
+    // `.build/hud/` is where the project builds its interface: read there, never written under that name.
+    let place = from.strip_prefix(".build/").unwrap_or(from);
+    path_in_project(place).map_err(|m| refused(&root, m))?;
+    inside(dir, &root).map_err(|m| refused(&root, m))
+}
+
+/// What a check says early: the files and the folders of an interface the data name and an export refuses, by the same
+/// judgement ([`asked`]). A build does not read them and writes their path as it is: warnings, each path once. A folder given
+/// to the build (`--root`) changes nothing: an export has none. `project` is resolved, `scenes` are the scene files it
+/// names; what an export leaves out is not looked at.
+pub(crate) fn outside(
+    dir: &Path,
+    project: &Json,
+    scenes: &Map<String, Json>,
+    left_out: &[&str],
+) -> Vec<Json> {
+    let mut project = project.clone();
+    if let Some(a) = project.get_mut("installed").and_then(Json::as_array_mut) {
+        let out = |k: &Json| k["id"].as_str().is_some_and(|id| left_out.contains(&id));
+        a.retain(|k| k["enabled"] != false && !out(k));
+    }
+    private::take_out(&mut project);
+    let mut found: Vec<(Option<&str>, String, Json)> = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut add = |file, doc: &Json| {
+        let mut all = BTreeMap::new();
+        texts(doc, "", &mut all);
+        for (s, field) in all {
+            if let Some(Err(i)) = asked(dir, &s) {
+                if seen.insert(s) {
+                    found.push((file, field, i));
+                }
+            }
+        }
+    };
+    add(None, &project);
+    for (path, doc) in scenes {
+        if doc.get("nodes").is_some() && doc.get("installed").is_none() {
+            // The notes of a scene are taken out where a project carries its scenes.
+            let mut carried = json!({ "data": { SCENE_FILES: { "it": doc } } });
+            private::take_out(&mut carried);
+            add(Some(path.as_str()), &carried["data"][SCENE_FILES]["it"]);
+        }
+    }
+    let mut game = json!({ "project": project });
+    for f in hud_folders(&mut game, &[]) {
+        if let Err(i) = asked_folder(dir, &f.from) {
+            found.push((None, "installed.core.webui.config".into(), i));
+        }
+    }
+    found
+        .into_iter()
+        .map(|(file, field, i)| {
+            let mut said = json!({ "level": "warning", "code": i["code"] });
+            if let Some(f) = file {
+                said["file"] = json!(f);
+            }
+            said["field"] = json!(field);
+            let why = i["message"].as_str().unwrap_or("");
+            said["message"] = json!(format!("{why}: the export will refuse it"));
+            said["fix"] = i["fix"].clone();
+            said
+        })
+        .collect()
 }
 
 /// The path a text of the data gives to a file of the game, or `None` for any other text.
@@ -204,11 +305,7 @@ pub(crate) fn hud_folders(game: &mut Json, given: &[(String, String)]) -> Vec<Fo
 /// The files of a folder of an interface: the ones its passport lists, else every one of a kind an interface has. The
 /// tests, the previews and the notes of its making stay out.
 fn folder(dir: &Path, f: &Folder, a: &mut Assets) -> Result<(), Vec<Json>> {
-    let root = dir.join(&f.from);
-    // `.build/hud/` is where the project builds its interface: read there, never written under that name.
-    let from = f.from.strip_prefix(".build/").unwrap_or(&f.from);
-    path_in_project(from).map_err(|m| vec![refused(&root, m)])?;
-    inside(dir, &root).map_err(|m| vec![refused(&root, m)])?;
+    let root = asked_folder(dir, &f.from).map_err(|i| vec![i])?;
     if !root.is_dir() {
         return Err(vec![issue(
             "hud_not_built",
@@ -305,25 +402,17 @@ pub(crate) fn collect(
             wrong.append(&mut e);
         }
     }
-    let mut all = BTreeSet::new();
-    texts(data, &mut all);
-    for s in all {
-        let Some(kind) = named(s) else { continue };
-        if gripforge_scene_format::private::is_private_file(s) {
-            continue;
-        }
-        let clean = match path_in_project(s) {
-            Ok(p) => p,
-            // A sentence that ends like a file name is no path.
-            Err(_) if s.contains(' ') => continue,
-            Err(m) => {
-                wrong.push(refused(Path::new(s), m));
+    let mut all = BTreeMap::new();
+    texts(data, "", &mut all);
+    for s in all.into_keys() {
+        let (kind, clean) = match asked(dir, &s) {
+            None => continue,
+            Some(Ok(x)) => x,
+            Some(Err(i)) => {
+                wrong.push(i);
                 continue;
             }
         };
-        if clean.contains(' ') && !dir.join(&clean).is_file() {
-            continue;
-        }
         match take(dir, &clean) {
             Ok(b) => {
                 a.files.insert(clean.clone(), b);

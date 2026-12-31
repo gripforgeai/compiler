@@ -174,6 +174,15 @@ pub fn build(o: &BuildOptions) -> BuildResult {
         }
     };
     r.issues.extend(beside);
+    // What the data name out of the project: said here, before an export refuses it.
+    if !o.dev {
+        let read = |p: &str| files.get(p).cloned();
+        let whole = gripforge_scene_format::include::resolve_project(&project, &read).0;
+        let mut left: Vec<&str> = crate::core::DEV_KITS.to_vec();
+        left.extend([crate::core::DEBUG_KIT, GAME_MODULE]);
+        r.issues
+            .extend(crate::export::outside(&dir, &whole, &files, &left));
+    }
     // `--dev`: the module of the game's code for the development mode; a project without code has nothing to compile.
     if o.dev && code.is_none() {
         r.issues.push(json!({ "level": "error", "code": "dev_without_sources", "field": "sources",

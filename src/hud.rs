@@ -118,21 +118,22 @@ pub fn project_folders(project_dir: &Path, from_dir: &Path, id: &str) -> [PathBu
 }
 
 /// The slots of the project file `file` and the files it includes, read from the disk: `(key, spec, folder of the file)`.
-/// A file out of `reach` is not read (the reading of the project refuses it: crate::project).
+/// A file out of `reach` is not read (the reading of the project refuses it: crate::project). An error: the `package.json`
+/// that places an include written from the root leads out of the project.
 fn slots(
     reach: &Reach,
     file: &Path,
     seen: &mut BTreeSet<PathBuf>,
     out: &mut Vec<(String, String, PathBuf)>,
-) {
+) -> Result<(), BuildError> {
     let file = normalize(file);
     if !matches!(reach.at(&file), Ok(Some(_))) || !seen.insert(file.clone()) {
-        return;
+        return Ok(());
     }
     let Ok(doc) = std::fs::read_to_string(&file)
         .map(|t| serde_json::from_str::<Json>(&t).unwrap_or(Json::Null))
     else {
-        return;
+        return Ok(());
     };
     let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     let (mine, includes) = hud_slots_of(&doc);
@@ -140,19 +141,24 @@ fn slots(
     // An include written from the root (`#tests/…`) is read where the format reads it (`path::on_disk`, the one rule
     // of a reader of a disk), as module-kits' build (game-hud.mjs `includedFile`) and the page (dev-hud.mjs, `dataUrl`).
     for inc in includes {
-        slots(
-            reach,
-            &gripforge_scene_format::path::on_disk(&dir, &inc),
-            seen,
-            out,
-        );
+        let at = if inc.starts_with('#') {
+            reach.aliased(&dir, &inc).map_err(|why| {
+                let named = file.strip_prefix(normalize(reach.dir())).ok();
+                let named = named.map(|f| f.to_string_lossy().replace('\\', "/"));
+                refused(named.as_deref(), "includes", &inc, why)
+            })?
+        } else {
+            dir.join(&inc)
+        };
+        slots(reach, &at, seen, out)?;
     }
+    Ok(())
 }
 
 /// Refuses a slot whose asset would be looked for out of `reach`: an id that climbs (`../x`), a folder that is a link.
 pub fn check(reach: &Reach, project_file: &Path) -> Result<(), BuildError> {
     let mut found = Vec::new();
-    slots(reach, project_file, &mut BTreeSet::new(), &mut found);
+    slots(reach, project_file, &mut BTreeSet::new(), &mut found)?;
     for (key, spec, from_dir) in found {
         let id = spec.split('@').next().unwrap_or(&spec);
         for folder in project_folders(reach.dir(), &from_dir, id) {
@@ -191,7 +197,8 @@ pub fn own_hud_files_in(
     let mut given: Vec<(String, String)> = Vec::new();
     let project_dir = normalize(project_file.parent().unwrap_or(Path::new(".")));
     let mut found = Vec::new();
-    slots(reach, project_file, &mut BTreeSet::new(), &mut found);
+    // What was found before a refusal is all there is to give: `check` said it.
+    let _ = slots(reach, project_file, &mut BTreeSet::new(), &mut found);
     let Some(config) = game
         .pointer_mut("/project/installed")
         .and_then(Json::as_array_mut)
