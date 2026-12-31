@@ -283,6 +283,16 @@ fn the_check_says_what_an_export_would_refuse() {
         std::os::unix::fs::symlink("crate.glb", game.join("linked.glb")).unwrap();
         edit(&game, |p| p["data"]["looks"] = json!({ "a": "linked.glb" }));
         assert_eq!(warned(vec![]).len(), 1);
+        // A name with a space behind a link out: the same words, the file there or not.
+        std::os::unix::fs::symlink("../elsewhere", game.join("away")).unwrap();
+        edit(&game, |p| {
+            p["data"]["looks"] = json!({ "a": "away/a b.glb" })
+        });
+        let absent = warned(vec![]);
+        std::fs::create_dir_all(game.join("../elsewhere")).unwrap();
+        std::fs::write(game.join("../elsewhere/a b.glb"), "witness").unwrap();
+        assert_eq!(absent.len(), 1, "{absent:?}");
+        assert_eq!(warned(vec![]), absent);
     }
 }
 

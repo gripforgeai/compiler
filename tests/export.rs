@@ -782,6 +782,17 @@ fn a_link_of_the_project_is_never_followed() {
     std::fs::remove_dir_all(dir.join("models")).unwrap();
     std::os::unix::fs::symlink(root.join("secret"), dir.join("models")).unwrap();
     assert_eq!(codes(&run(&root, &dir, "o")), ["path_refused"]);
+    // A name with a space behind a link: the same answer, the file there or not.
+    std::fs::remove_file(dir.join("models")).unwrap();
+    let mut spaced = project();
+    spaced["data"]["looks"] = json!({ "a": "away/a b.glb" });
+    let dir = game(&root, &spaced);
+    std::os::unix::fs::symlink(root.join("secret"), dir.join("away")).unwrap();
+    let absent = run(&root, &dir, "o").issues;
+    put(&root, "secret/a b.glb", GLB);
+    let there = run(&root, &dir, "o");
+    assert_eq!(codes(&there), ["path_refused"]);
+    assert_eq!(there.issues, absent);
     // Its own .build/, a link: nothing is written through it.
     let dir = game(&root, &project());
     std::fs::create_dir_all(root.join("elsewhere")).unwrap();
