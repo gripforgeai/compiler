@@ -150,13 +150,12 @@ fn asked(dir: &Path, s: &str) -> Option<Result<(String, String), Json>> {
         Err(_) if s.contains(' ') => return None,
         Err(m) => return Some(Err(refused(Path::new(s), m))),
     };
-    if clean.contains(' ') && !dir.join(&clean).is_file() {
-        return None;
+    // Refused before anything is asked of the file: the answer never tells whether one is there, behind a link.
+    match inside(dir, &dir.join(&clean)) {
+        Err(m) => Some(Err(refused(Path::new(s), m))),
+        Ok(f) if clean.contains(' ') && !f.is_file() => None,
+        Ok(_) => Some(Ok((kind, clean))),
     }
-    Some(match inside(dir, &dir.join(&clean)) {
-        Ok(_) => Ok((kind, clean)),
-        Err(m) => Err(refused(Path::new(s), m)),
-    })
 }
 
 /// The folder of an interface, or why an export refuses it.
