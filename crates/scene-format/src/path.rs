@@ -92,7 +92,7 @@ pub fn root_alias_error(p: &str) -> Option<&'static str> {
 /// ([`ROOT_ALIASES`]: the nearest folder at or above `project_dir` whose package.json maps `#<name>/*` in `imports`,
 /// to its target; else `project_dir/<name>/<rest>`), any other path from `project_dir`. The one rule of every reader
 /// of a disk (gripforge-build, the reference reader of the kits repository). It only says WHERE: whether the project may
-/// read there is the reader's check (gripforge-build: `src/reach.rs`).
+/// read there is the reader's check ([`crate::reach`]).
 pub fn on_disk(project_dir: &std::path::Path, p: &str) -> std::path::PathBuf {
     let Some((name, rest)) = root_alias(p).filter(|_| root_alias_error(p).is_none()) else {
         return project_dir.join(p);

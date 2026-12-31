@@ -48,6 +48,7 @@ pub mod path;
 pub mod place;
 pub mod private;
 pub mod project;
+pub mod reach;
 pub mod registry;
 pub mod requires;
 pub mod secret;

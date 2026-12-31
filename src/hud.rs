@@ -354,7 +354,8 @@ mod tests {
             own_hud_files(&project, &out, &mut g).is_empty(),
             "the root is above the project: read when the caller gives it only"
         );
-        let reach = Reach::with(&d.join("games/one"), std::slice::from_ref(&d)).unwrap();
+        let reach =
+            crate::reach::with_roots(&d.join("games/one"), std::slice::from_ref(&d)).unwrap();
         let given = own_hud_files_in(&reach, &project, &out, &mut g);
         assert_eq!(
             given,

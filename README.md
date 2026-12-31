@@ -193,7 +193,7 @@ gripforge-build path/to/demo --kits-path path/to/module-kits/kits --sdk path/to/
 ## What a project may read
 
 A project may come from anyone: it reads the files of its own folder, and nothing else. Every path it gives is checked
-in one place ([`src/reach.rs`](src/reach.rs)), on its text (relative, with `/`, no drive, no NUL) and on the real place
+in one place ([`crates/scene-format/src/reach.rs`](crates/scene-format/src/reach.rs)), on its text (relative, with `/`, no drive, no NUL) and on the real place
 of the file, links resolved:
 
 | What the project gives | Refused with |
@@ -435,7 +435,7 @@ cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all --check
 | `crates/sources-digest` | the digest of the game's code (`gripforge-sources-digest`: `const fn` FNV-1a 64 over the files of `sources`), its one copy: the generated crate of `game.main` gets its file as it is (`SOURCE`), the kits repository imports the crate by git at a pinned commit (the common code lives here, decision of 21/11) |
 | `src/core.rs`, `src/strict.rs` | the core of a build: the strict rules, the packing of the built game, the call of the generator |
 | `src/project.rs` | reads the project, the scene files it still names, the kits of the project |
-| `src/reach.rs`, `src/rust_reads.rs` | what a project may read: the one check of every path it gives, and of what its Rust makes the compiler read |
+| `crates/scene-format/src/reach.rs`, `src/reach.rs`, `src/rust_reads.rs` | what a project may read: the one check of every path it gives (the format's, any reader of a disk calls it), how a build says it, and what its Rust makes the compiler read |
 | `src/crate_gen.rs` | the crate of the game's module |
 | `src/sources.rs` | the game's code of `sources`: the files on the disk, the module of the game |
 | `src/build.rs`, `src/cli.rs`, `src/report.rs`, `src/json.rs` | the command, its lines and its JSON report |

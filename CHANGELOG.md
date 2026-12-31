@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **The rule of what a project may read is the format's** (`gripforge-scene-format`, `reach`): any reader of a disk can call it
+  instead of writing its own (the native player of the kits repository). Same answers of `gripforge-build`, word for word.
 - **The `package.json` of a project is read only when it is a file of the project.** One that is a link out of the folder
   was followed to place a root alias (`#tests/…`): it is refused like the other paths (`path_refused`, with the path as written). A
   link that stays in the project is read. The `package.json` of a repository above the project is read as before.
