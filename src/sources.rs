@@ -18,7 +18,7 @@
 //! and there is one module of the game.
 
 use crate::reach::{shape_error, Reach};
-use crate::rust_reads::{file_modules, first_out, tokens, Token, ENVIRONMENT};
+use crate::rust_reads::{file_modules, first_out, tokens, Token, ENVIRONMENT, MALFORMED};
 use gripforge_scene_format::sources::{declared, normal, KEY};
 use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
@@ -221,6 +221,8 @@ pub fn game_code(
     if let Some((i, (what, why))) = first_out(&texts, &reach) {
         let (code, fix) = if why == ENVIRONMENT {
             ("source_environment", "write the value in the project (a variable, the config of a kit) and read it there")
+        } else if why == MALFORMED {
+            ("source_malformed", "correct it: close the text or the comment, put one character between single quotes, a space after a name")
         } else {
             ("source_outside", "read a file beside the Rust file or below it, by its path from there, written as one string: include_str!(\"data/table.txt\")")
         };

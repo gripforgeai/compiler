@@ -104,6 +104,7 @@ nothing is written.
 | `sources_invalid` | `sources` is not a list of strings |
 | `source_outside` | an absolute path, a drive, a `\`, a `..`, or a link that leads out of the project; or a source that makes the compiler read out of it (`include!`, `include_str!`, `include_bytes!`), by a path that climbs with `..` or is not one plain string, or by the assembler |
 | `source_environment` | the code reads a variable of the machine that compiles (`env!`, `option_env!`); only `CARGO_PKG_...` is let through |
+| `source_malformed` | the code holds a text, a character or a comment that is malformed or left open, or a name glued to a quote or a `#`: what comes after it cannot be read. The line is said |
 | `source_not_rust` | a file that is not `.rs` |
 | `source_duplicate` | the same file twice (also through `./` or a link), or two files whose names make the same module |
 | `source_missing` | the file is not there |

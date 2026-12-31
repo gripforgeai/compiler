@@ -409,7 +409,7 @@ kept as written, never read, never an error.
 | `generator_missing`, `generator_failed` | the generator refuses the project |
 | `asset_missing`, `lfs_pointer`, `path_refused`, `hud_missing`, `hud_not_built`, `kit_version`, `game_main_missing`, `game_main_stale`, `game_main_unchecked`, `sdk_missing`, `sdk_incomplete`, `target_not_ready`, `server_rules_in_client` (a warning) | `export` only: what the archive cannot take, or the SDK does not have |
 | `write_failed` | the output folder cannot be written |
-| `source_missing`, `source_outside`, `source_duplicate`, `source_not_rust`, `sources_invalid`, `source_name_invalid`, `source_unreadable`, `source_mod_undeclared` | a file of `sources` that cannot be a module of game.main ([the table](docs/sources.md#errors)) |
+| `source_missing`, `source_outside`, `source_malformed`, `source_duplicate`, `source_not_rust`, `sources_invalid`, `source_name_invalid`, `source_unreadable`, `source_mod_undeclared` | a file of `sources` that cannot be a module of game.main ([the table](docs/sources.md#errors)) |
 | `sources_module_missing`, `sources_module_ambiguous` | no source declares the module of the game (`pub struct X;` + `impl KitModule for X`), or several |
 | `source_undeclared` (warning) | a `.rs` beside the project that `sources` does not list: not compiled |
 | `config_secret_inline` (warning, never promoted) | a secret key of a kit's config (`x-secret`) holds anything but `{ "env": "<VARIABLE>" }` |

@@ -425,6 +425,25 @@ fn the_code_of_the_game_reads_the_files_of_the_project_only() {
         edit(&game, |p| p["sources"] = json!(["rules.rs"]));
         refused(&game, "source_outside", "sources[0]");
     }
+    // What rustc says is malformed, yet reads past: refused here, never guessed.
+    for (i, soup) in [
+        "'ab' '\"'",
+        "b'ab' '\"'",
+        "'#\"\\'b'",
+        "b'c!\"\\\n'#",
+        "#'!\u{200e}a\"0b'1.",
+        "z#\"x\"",
+        "'a#\"x\"",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (game, _) = room(&format!("rust-malformed-{i}"));
+        let text = format!("{HEAD}macro_rules! no {{ ($($t:tt)*) => {{}} }}\nno!{{{soup}}}\nconst A: &str = include_str!(\"../outside/secret.txt\");\n// \"# '\n");
+        write(&game.join("rules.rs"), &text);
+        edit(&game, |p| p["sources"] = json!(["rules.rs"]));
+        refused(&game, "source_malformed", "sources[0]");
+    }
     // A first line `#!` is no Rust, whatever it opens.
     let (game, _) = room("rust-shebang");
     edit(&game, |p| p["sources"] = json!(["rules.rs"]));
