@@ -275,6 +275,7 @@ fn a_binding_says_the_keys_it_does_not_read() {
         ("contexts", json!(3), "binding_invalid"),
         ("contexts", json!(["menu", 3]), "binding_invalid"),
         ("contexts", json!(""), "binding_invalid"),
+        ("event", json!("room.next"), "binding_invalid"),
     ] {
         let got = said(key, &value);
         assert_eq!(got.len(), 1, "{key}: {value}: {got:?}");

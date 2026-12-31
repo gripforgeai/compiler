@@ -677,6 +677,20 @@ fn check_binding_keys(b: &Json, i: usize, out: &mut Vec<Issue>) {
                 text(v) || v.as_array().is_some_and(|a| a.iter().all(text)),
                 "a context, a list of contexts or \"all\": [\"default\", \"dialogue\"]",
             ),
+            // `when: event` without its name is said by `check_bindings`.
+            "event" if b.get("when").and_then(Json::as_str) != Some("event") => {
+                out.push(
+                    Issue::warning(
+                        "binding_invalid",
+                        format!(
+                            "{at} is read with when: event only: this binding does not wait for it"
+                        ),
+                        "write when as event, or remove event",
+                    )
+                    .at("", &at),
+                );
+                continue;
+            }
             k if BINDING_KEYS.contains(&k) => continue,
             _ => {
                 out.push(
