@@ -140,6 +140,16 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     if answer["ok"] != true || guessed {
         return r;
     }
+    // The files it names in the library of the SDK: judged as an export will (crate::library).
+    if !o.dev {
+        let root = crate::library::beside(o.kits_path.as_deref());
+        let library = crate::library::read(&project, &files, root.as_deref(), o.lenient);
+        let refused = library.issues.iter().any(|i| i["level"] == "error");
+        r.issues.extend(library.issues);
+        if refused {
+            return r;
+        }
+    }
     // The accessor of each kit of the built game: its lock (a build), else the kits the project installs (a check);
     // the development kits are left out of the game, game.main is this crate.
     let ids = |v: Option<&Json>| -> Vec<String> {

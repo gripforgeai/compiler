@@ -190,6 +190,26 @@ makes the compiler read every kit, and so its accessor, in the sources (`kits/<k
 gripforge-build path/to/demo --kits-path path/to/module-kits/kits --sdk path/to/module-kits
 ```
 
+## The library of the SDK
+
+An SDK may carry models, images and sounds in its folder `library/`. A project uses one by its name there, without a copy
+in its folder: `#library/characters/mannequin/mannequin.glb`. Unlike the other root aliases, it is never a folder of the
+project: `--check` and a build look in the SDK of `--kits-path` (`<sdk>/kits`), `export` in the one of `--sdk`, both else in
+the SDK this binary was delivered in. They judge these names in one place ([`src/library.rs`](src/library.rs)) and answer the same.
+
+An export takes the files the game names, once each, to `game/assets/library/…`, with the passport of a model, and writes
+this path wherever the project had the name (nodes, configs of the kits, keys): the game no longer needs the SDK. The
+licence (`LICENSE.txt`) and the credits (`CREDITS.md`) of the folder of each file, or of a folder above it, go in `NOTICES.md`.
+
+| Code | When |
+|---|---|
+| `path_refused` | the name leaves the library, goes through a link, or is not a model, an image or a sound |
+| `asset_missing` | the library has no such file (a warning with `--lenient`) |
+| `lfs_pointer` | the SDK holds a Git LFS pointer instead of the file |
+| `library_unlicensed` | no folder of the file has both `LICENSE.txt` and `CREDITS.md` |
+| `library_name_taken` | the project also names a file of its own that would have the same place in the game |
+| `sdk_missing` | no SDK was given |
+
 ## What a project may read
 
 A project may come from anyone: it reads the files of its own folder, and nothing else. Every path it gives is checked
@@ -208,7 +228,7 @@ of the file, links resolved:
 
 The message names the field and the path as written, says the same thing whether the file is there or not, and never
 shows what a file holds. A model, a texture or a sound named in the data is not read by a build: its path goes into
-`game.json` as written.
+`game.json` as written. A name of [the library of the SDK](#the-library-of-the-sdk) is looked up there, and stays as written too.
 
 The last two are said early, on the text of the code: a macro can get around them. What proves that a compiled game holds
 nothing of the machine is the check of what rustc read, after cargo (below).

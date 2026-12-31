@@ -1509,3 +1509,245 @@ fn the_command_line() {
     assert_eq!(code, 1, "{err}");
     assert!(root.join("mine/web/kept.txt").is_file());
 }
+
+/// The accessors of the kits, that a check reads and an export does not.
+fn accessors(sdk: &Path) {
+    let room = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/room/kits");
+    for id in KITS {
+        let at = format!("{}/access/rust", id.replace('.', "_"));
+        let mut left = vec![PathBuf::from(at)];
+        while let Some(p) = left.pop() {
+            if room.join(&p).is_dir() {
+                let all = std::fs::read_dir(room.join(&p)).unwrap();
+                left.extend(all.map(|e| p.join(e.unwrap().file_name())));
+            } else if room.join(&p).is_file() {
+                put(
+                    &sdk.join("kits"),
+                    p.to_str().unwrap(),
+                    std::fs::read(room.join(&p)).unwrap(),
+                );
+            }
+        }
+    }
+}
+
+/// The library of the made-up SDK: a model with its passport, one without, a sound, and what must be refused.
+fn library(sdk: &Path) {
+    accessors(sdk);
+    // A kit that finds a model by the name its config gives.
+    let api = "kits/core_camera/kit.api.json";
+    let mut camera: Json = serde_json::from_slice(&std::fs::read(sdk.join(api)).unwrap()).unwrap();
+    camera["configSchema"] =
+        json!({ "type": "object", "properties": { "layers": { "type": "array" } } });
+    put_json(sdk, api, &camera);
+    for folder in ["characters/mannequin", "sounds", "decor"] {
+        let at = format!("library/{folder}");
+        put(
+            sdk,
+            &format!("{at}/LICENSE.txt"),
+            format!("licence of {folder}\n"),
+        );
+        put(
+            sdk,
+            &format!("{at}/CREDITS.md"),
+            format!("made for {folder}\n"),
+        );
+    }
+    put(sdk, "library/characters/mannequin/mannequin.glb", GLB);
+    put(
+        sdk,
+        "library/characters/mannequin/mannequin.gfmesh.json",
+        r#"{"kits":{}}"#,
+    );
+    put(sdk, "library/characters/mannequin/unnamed.glb", GLB);
+    put(sdk, "library/decor/tree/tree.glb", GLB);
+    put(sdk, "library/sounds/step.ogg", b"OggS");
+    put(
+        sdk,
+        "library/sounds/pointer.ogg",
+        "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n",
+    );
+    put(sdk, "library/alone/alone.glb", GLB);
+    put(sdk, "library/sounds/rules.json", "{}");
+    put(sdk, "secret.glb", GLB);
+}
+
+/// What `--check` answers with the kits of the made-up SDK, as `sdk check` asks it: the codes of its errors.
+fn checked_project(root: &Path, dir: &Path, lenient: bool) -> Vec<String> {
+    let r = gripforge_compiler::build::build(&gripforge_compiler::build::BuildOptions {
+        project: Some(dir.to_path_buf()),
+        kits_path: Some(root.join("sdk/kits")),
+        check: true,
+        lenient,
+        ..Default::default()
+    });
+    let errors: Vec<String> = r
+        .issues
+        .iter()
+        .filter(|i| i["level"] == "error")
+        .map(|i| i["code"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(r.ok, errors.is_empty(), "{:#?}", r.issues);
+    errors
+}
+
+const MANNEQUIN: &str = "#library/characters/mannequin/mannequin.glb";
+
+/// The small game with a model of the library, named twice, one a kit names in its config too, and a sound.
+fn borrower() -> Json {
+    let mut p = project();
+    let nodes = p["data"]["scenes"][0]["nodes"].as_array_mut().unwrap();
+    for name in ["Player", "Guard"] {
+        nodes.push(json!({ "name": name, "type": "model", "model": { "asset": MANNEQUIN } }));
+    }
+    nodes.push(json!({ "name": "Oak", "type": "model", "model": { "asset": "#library/decor/tree/tree.glb" } }));
+    let kits = p["installed"].as_array_mut().unwrap();
+    let kit = kits.iter_mut().find(|k| k["id"] == "core.camera").unwrap();
+    kit["config"] = json!({ "layers": [{ "slot": "#library/decor/tree/tree.glb" }] });
+    p["data"]["sounds"] =
+        json!({ "step": "#library/sounds/step.ogg", "#library/sounds/step.ogg": 1 });
+    p
+}
+
+#[test]
+fn a_file_of_the_library_goes_with_the_game_that_names_it() {
+    let root = tmp("library");
+    library(&sdk(&root));
+    let dir = game(&root, &borrower());
+    assert!(checked_project(&root, &dir, false).is_empty());
+    let first = archive(&run(&root, &dir, "a"));
+    assert!(checked(&first).ok);
+    let files = unzip(&first);
+    let taken: Vec<&str> = files
+        .keys()
+        .filter_map(|p| p.strip_prefix("game/assets/library/"))
+        .collect();
+    assert_eq!(
+        taken,
+        [
+            "characters/mannequin/mannequin.gfmesh.json",
+            "characters/mannequin/mannequin.glb",
+            "decor/tree/tree.gfmesh.json",
+            "decor/tree/tree.glb",
+            "sounds/step.ogg"
+        ]
+    );
+    let passport = |m: &str| json_in(&files, &format!("game/assets/library/{m}.gfmesh.json"));
+    assert_eq!(
+        passport("characters/mannequin/mannequin"),
+        json!({ "kits": {} })
+    );
+    assert_eq!(passport("decor/tree/tree"), Json::Null);
+    // The game names its own files: nothing in it leads back to the SDK.
+    let g = json_in(&files, "game/game.json");
+    assert!(!g.to_string().contains("#library"), "{g:#}");
+    assert_eq!(
+        g["project"]["data"]["sounds"],
+        json!({ "step": "library/sounds/step.ogg", "library/sounds/step.ogg": 1 })
+    );
+    let play = json_in(&files, "web/play.json");
+    assert_eq!(
+        play["models"]["library/characters/mannequin/mannequin.glb"],
+        "../game/assets/library/characters/mannequin/mannequin.glb"
+    );
+    // The config of a kit and the node it looks for still have the same words.
+    let kits = g["project"]["installed"].as_array().unwrap();
+    let camera = kits.iter().find(|k| k["id"] == "core.camera").unwrap();
+    assert_eq!(
+        camera["config"]["layers"][0]["slot"],
+        "library/decor/tree/tree.glb"
+    );
+    // The licence and the credits, once each.
+    let notices = String::from_utf8(files["NOTICES.md"].clone()).unwrap();
+    for folder in ["characters/mannequin", "sounds", "decor"] {
+        for said in [
+            format!("licence of {folder}\n"),
+            format!("made for {folder}\n"),
+        ] {
+            assert_eq!(notices.matches(&said).count(), 1, "{said} in {notices}");
+        }
+    }
+    let server = archive(&run_for(&root, &dir, "s", &[SERVER]));
+    assert!(checked(&server).ok);
+    assert!(unzip(&server).contains_key("game/library/characters/mannequin/mannequin.glb"));
+    // A game that names nothing of it takes nothing of it.
+    let dir = game(&root, &project());
+    let files = unzip(&archive(&run(&root, &dir, "c")));
+    assert!(!files.keys().any(|p| p.contains("library")));
+    assert!(!String::from_utf8_lossy(&files["NOTICES.md"]).contains("Library"));
+}
+
+#[test]
+fn check_and_export_refuse_the_same_names_of_the_library() {
+    let root = tmp("library-refused");
+    library(&sdk(&root));
+    let note = |name: &str| {
+        let mut p = project();
+        p["data"]["note"] = json!({ "file": name });
+        game(&root, &p)
+    };
+    for (name, code) in [
+        ("#library/characters/nobody/nobody.glb", "asset_missing"),
+        ("#library/../secret.glb", "path_refused"),
+        ("#library/sounds/../../secret.glb", "path_refused"),
+        ("#library/sounds/./step.ogg", "path_refused"),
+        ("#library//secret.glb", "path_refused"),
+        ("#library/", "path_refused"),
+        ("#library/sounds/rules.json", "path_refused"),
+        ("#library/sounds/pointer.ogg", "lfs_pointer"),
+        ("#library/alone/alone.glb", "library_unlicensed"),
+    ] {
+        let dir = note(name);
+        assert_eq!(checked_project(&root, &dir, false), [code], "check {name}");
+        assert_eq!(codes(&run(&root, &dir, "o")), [code], "export {name}");
+    }
+    // A missing file is told and left out when it is asked so, in both.
+    let dir = note("#library/characters/nobody/nobody.glb");
+    assert!(checked_project(&root, &dir, true).is_empty());
+    let r = export(&ExportOptions {
+        project: Some(dir),
+        out: Some(root.join("l")),
+        sdk: Some(root.join("sdk")),
+        lenient: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        r.issues
+            .iter()
+            .filter(|i| i["code"] == "asset_missing")
+            .count(),
+        1
+    );
+    archive(&r);
+    // The file of the project and the one of the SDK would have the same place.
+    let mut p = borrower();
+    p["data"]["note"] = json!("library/sounds/step.ogg");
+    let dir = game(&root, &p);
+    put(&dir, "library/sounds/step.ogg", b"OggS mine");
+    assert_eq!(checked_project(&root, &dir, false), ["library_name_taken"]);
+    assert_eq!(codes(&run(&root, &dir, "o")), ["library_name_taken"]);
+    // What no player gets is not judged: the notes of the author, a kit switched off.
+    let mut p = project();
+    p["meta"]["idea"] = json!("#library/characters/nobody/nobody.glb");
+    let dir = game(&root, &p);
+    assert!(checked_project(&root, &dir, false).is_empty());
+    archive(&run(&root, &dir, "m"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_of_the_library_is_not_followed() {
+    let root = tmp("library-link");
+    let sdk = sdk(&root);
+    library(&sdk);
+    std::os::unix::fs::symlink(
+        root.join("sdk/secret.glb"),
+        sdk.join("library/decor/way.glb"),
+    )
+    .unwrap();
+    let mut p = project();
+    p["data"]["note"] = json!("#library/decor/way.glb");
+    let dir = game(&root, &p);
+    assert_eq!(checked_project(&root, &dir, false), ["path_refused"]);
+    assert_eq!(codes(&run(&root, &dir, "o")), ["path_refused"]);
+}

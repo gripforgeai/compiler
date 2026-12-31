@@ -38,7 +38,7 @@ fn master(file: &str) -> Json {
 
 #[test]
 fn the_table_is_the_one_of_the_package_json_imports() {
-    assert_eq!(ROOT_ALIASES, &["kits", "tools", "core", "tests"]);
+    assert_eq!(ROOT_ALIASES, &["kits", "tools", "core", "tests", "library"]);
     assert_eq!(
         root_alias("#tests/base-room/a.gripforge"),
         Some(("tests", "base-room/a.gripforge"))

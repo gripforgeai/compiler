@@ -55,6 +55,9 @@ pub(crate) fn notices(game: &Game, sdk: &Sdk, modules: &Json) -> Result<String, 
             let _ = write!(t, "\n## GripForge\n\n{}\n", s.trim());
         }
     }
+    for (folder, terms) in &game.library.terms {
+        let _ = write!(t, "\n## Library of the SDK: {folder}\n\n{terms}\n");
+    }
     for f in CREDITS {
         let at = game.dir.join(f);
         // A link is not read: nothing out of the project goes in the export.

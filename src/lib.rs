@@ -13,6 +13,7 @@ pub mod crate_gen;
 pub mod export;
 pub mod hud;
 pub mod json;
+mod library;
 pub mod project;
 pub mod reach;
 pub mod report;
