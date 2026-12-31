@@ -411,6 +411,11 @@ fn the_code_of_the_game_reads_the_files_of_the_project_only() {
         // Behind what a short reading of Rust takes for the start of a string.
         r#"const Q: char = '"'; const A: &str = include_str!("../outside/secret.txt"); const R: char = '"';"#,
         r##"const Q: &str = r"\"; const A: &str = include_str!("../outside/secret.txt"); const R: &str = r"\";"##,
+        // Behind a literal with a suffix, and the signs that follow it.
+        r##"macro_rules! no { ($($t:tt)*) => {} } no!(""r#"x"); const A: &str = include_str!("../outside/secret.txt");"##,
+        r##"macro_rules! no { ($($t:tt)*) => {} } no!('a'r#"x"); const A: &str = include_str!("../outside/secret.txt");"##,
+        r###"macro_rules! no { ($($t:tt)*) => {} } no!(##"x"); const A: &str = include_str!("../outside/secret.txt");"###,
+        r##"macro_rules! no { ($($t:tt)*) => {} } no!(/* /* " */ " */ 1r#"x"); const A: &str = include_str!("../outside/secret.txt");"##,
         r#"core::arch::global_asm!(".incbin \"/etc/hostname\"");"#,
         r#"macro_rules! m { ($n:ident) => { #[path = "../outside/rules.rs"] mod $n; } } m!(stolen);"#,
     ];

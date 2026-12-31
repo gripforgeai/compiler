@@ -46,7 +46,16 @@ pub fn tokens(text: &str) -> Vec<Token> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut at = strip_shebang(text).unwrap_or(0);
     let mut out = Vec::new();
-    for t in tokenize(&text[at..], FrontmatterAllowed::No) {
+    let mut rest = tokenize(&text[at..], FrontmatterAllowed::No);
+    while let Some(t) = rest.next() {
+        if t.kind == TokenKind::GuardedStrPrefix {
+            // `#"` or `##`: the lexer has them for the strings of edition 2024. A game is in edition 2021, where rustc
+            // goes back to after the first `#`, a sign like the others; so here, or the string that follows is cut in two.
+            out.push(Token::Sign('#'));
+            at += 1;
+            rest = tokenize(&text[at..], FrontmatterAllowed::No);
+            continue;
+        }
         let s = &text[at..at + t.len as usize];
         at += t.len as usize;
         out.push(match t.kind {
@@ -283,6 +292,32 @@ mod tests {
                 text("last"),
             ]
         );
+        // A name glued to a literal is its suffix, whatever the literal: the `#` after it is a sign, the string is whole.
+        for before in [
+            "\"\"r",
+            "\"\"b",
+            "b\"\"r",
+            "c\"\"r",
+            "r\"\"r",
+            "br#\"\"#r",
+            "cr\"\"r",
+            "'a'r",
+            "b'a'r",
+            "1r",
+            "1.0r",
+            "1",
+            "z",
+            "'b",
+            "'a ",
+            "",
+        ] {
+            for signs in 1..4 {
+                let t = tokens(&format!("{before}{}\"x\" last", "#".repeat(signs)));
+                let mut end = vec![Token::Sign('#'); signs];
+                end.extend([text("x"), Token::Word("last".into())]);
+                assert!(t.ends_with(&end), "{before} {signs}: {t:?}");
+            }
+        }
         // Cut short: no panic.
         for s in [
             "\"", "\"\\", "\"\\x", "\"\\u{", "r#\"a", "'", "'\\", "/*", "b", "r#",
