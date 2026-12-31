@@ -7,7 +7,7 @@
 
 use crate::core::{DEBUG_KIT, DEV_KITS, GAME_MODULE};
 use crate::export::assets::{inside, known, passport_of, texts, Files, LFS, MODELS, NO_PASSPORT};
-use crate::export::zip::path_problem;
+use crate::export::zip::{folded, path_problem};
 use crate::project::{absolute, BuildError};
 use gripforge_scene_format::expand::SCENE_FILES;
 use gripforge_scene_format::path::root_alias_error;
@@ -43,6 +43,14 @@ pub(crate) fn beside(kits: Option<&Path>) -> Option<PathBuf> {
         None => crate::export::own_sdk(),
     };
     sdk.map(|s| s.join(FOLDER))
+}
+
+/// `name` as the library reads it, when it is one of its names written another way: `./` before it, capitals, `\`.
+fn meant(name: &str) -> Option<String> {
+    let own = name.trim_start_matches("./").replace('\\', "/");
+    let (alias, path) = own.split_at_checked(ALIAS.len())?;
+    let same = alias.eq_ignore_ascii_case(ALIAS) && known(path).is_some();
+    (same && !name.starts_with(ALIAS)).then(|| format!("{ALIAS}{path}"))
 }
 
 fn issue(code: &str, file: Option<&Path>, message: String, fix: &str) -> Json {
@@ -96,7 +104,21 @@ pub(crate) fn read(
     let data = kept(project, files);
     let mut all = BTreeSet::new();
     texts(&data, &mut all);
-    let own: BTreeSet<&str> = all.iter().map(|s| s.trim_start_matches("./")).collect();
+    // One place in the game for the names every system takes for the same.
+    let own: BTreeSet<String> = all
+        .iter()
+        .filter(|s| known(s).is_some())
+        .map(|s| folded(s.trim_start_matches("./")))
+        .collect();
+    for (name, good) in all.iter().filter_map(|s| Some((s, meant(s)?))) {
+        l.issues.push(issue(
+            "path_refused",
+            Some(Path::new(name)),
+            format!("{name} is not how a file of the library of the SDK is named"),
+            &format!("write {good}"),
+        ));
+        l.names.insert(name.to_string(), good[1..].to_string());
+    }
     for name in all.iter().filter(|s| s.starts_with(ALIAS)) {
         let Some(root) = root else {
             l.issues.push(issue(
@@ -108,7 +130,7 @@ pub(crate) fn read(
             return l;
         };
         let to = &name[1..];
-        if own.contains(to) {
+        if own.contains(&folded(to)) {
             l.issues.push(issue(
                 "library_name_taken",
                 Some(Path::new(name)),

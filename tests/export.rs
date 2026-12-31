@@ -1737,6 +1737,10 @@ fn check_and_export_refuse_the_same_names_of_the_library() {
         ("#library/alone/alone.glb", "library_unlicensed"),
         ("#library/decor/half/half.glb", "library_unlicensed"),
         ("#library/decor/parts.gltf", "path_refused"),
+        ("#Library/decor/tree/tree.glb", "path_refused"),
+        ("./#library/decor/tree/tree.glb", "path_refused"),
+        ("#Library/decor/my tree.glb", "path_refused"),
+        ("#library\\decor\\tree\\tree.glb", "path_refused"),
     ] {
         let dir = note(name);
         assert_eq!(checked_project(&root, &dir, false), [code], "check {name}");
@@ -1767,11 +1771,23 @@ fn check_and_export_refuse_the_same_names_of_the_library() {
     put(&dir, "library/sounds/step.ogg", b"OggS mine");
     assert_eq!(checked_project(&root, &dir, false), ["library_name_taken"]);
     assert_eq!(codes(&run(&root, &dir, "o")), ["library_name_taken"]);
+    // So would one that only differs by its capitals, on some systems.
+    p["data"]["note"] = json!("Library/Sounds/step.ogg");
+    let dir = game(&root, &p);
+    put(&dir, "Library/Sounds/step.ogg", b"OggS mine");
+    assert_eq!(checked_project(&root, &dir, false), ["library_name_taken"]);
+    assert_eq!(codes(&run(&root, &dir, "o")), ["library_name_taken"]);
     // What no player gets is not judged: the notes of the author, a kit switched off.
     let mut p = project();
     p["meta"]["idea"] = json!("#library/characters/nobody/nobody.glb");
+    let nodes = p["data"]["scenes"][0]["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| n["type"] != "camera");
+    let kits = p["installed"].as_array_mut().unwrap();
+    let off = kits.iter_mut().find(|k| k["id"] == "core.camera").unwrap();
+    off["enabled"] = json!(false);
+    off["config"] = json!({ "layers": [{ "slot": "#library/characters/nobody/nobody.glb" }] });
     let dir = game(&root, &p);
-    assert!(checked_project(&root, &dir, false).is_empty());
+    assert_eq!(checked_project(&root, &dir, false), [""; 0]);
     archive(&run(&root, &dir, "m"));
 }
 

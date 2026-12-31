@@ -102,7 +102,7 @@ fn crc(b: &[u8]) -> u32 {
 }
 
 /// A name as every system compares it: macOS ignores how an accent is written, macOS and Windows ignore the case.
-fn folded(name: &str) -> String {
+pub(crate) fn folded(name: &str) -> String {
     let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
     let one = nfd.normalize(name).to_uppercase().to_lowercase();
     nfd.normalize(&one).into_owned()

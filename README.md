@@ -201,13 +201,16 @@ An export takes the files the game names, once each, to `game/assets/library/…
 this path wherever the project had the name (nodes, configs of the kits, keys): the game no longer needs the SDK. The
 licence (`LICENSE.txt`) and the credits (`CREDITS.md`) of the folder of each file, or of a folder above it, go in `NOTICES.md`.
 
+Only the data of the project is read. A name written in the Rust of the game alone is neither checked, nor taken, nor changed:
+name the file in the data too, and look for it in the code by its name in the exported game, `library/…`.
+
 | Code | When |
 |---|---|
-| `path_refused` | the name leaves the library, goes through a link, is too long for the game, or is not a model, an image or a sound (a `.gltf` neither: it reads other files) |
+| `path_refused` | the name leaves the library, goes through a link, is too long for the game, or is not a model, an image or a sound (a `.gltf` neither: it reads other files); or it is written another way (`./#library/…`, `#Library/…`) |
 | `asset_missing` | the library has no such file (a warning with `--lenient`) |
 | `lfs_pointer` | the SDK holds a Git LFS pointer instead of the file |
 | `library_unlicensed` | no folder of the file has `LICENSE.txt` and `CREDITS.md`, or the nearest one has only one of them |
-| `library_name_taken` | the project also names a file of its own that would have the same place in the game |
+| `library_name_taken` | the project also names a file of its own that would have the same place in the game, capitals and accents aside |
 | `sdk_missing` | no SDK was given |
 
 ## What a project may read
