@@ -18,7 +18,7 @@ use crate::json::pretty;
 use crate::project::{
     project_file, project_files_in, project_kits, read_project, read_project_in, BuildError,
 };
-use crate::reach::{normalize, refused, Reach};
+use crate::reach::{normalize, refused, with_roots, Reach};
 use serde_json::{json, Map, Value as Json};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -95,7 +95,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     // The keys written twice, in the project and the files it includes: a build accepts no guess.
     let mut twice = Vec::new();
     let read = (|| -> Result<_, BuildError> {
-        let reach = Reach::with(&dir, &o.roots)?;
+        let reach = with_roots(&dir, &o.roots)?;
         let project = read_project_in(&file, &file, "file_not_json", None, &mut twice)?;
         let files = project_files_in(&project, &reach, &mut twice)?;
         crate::hud::check(&reach, &file)?;
@@ -338,7 +338,7 @@ pub fn resolved(o: &BuildOptions) -> Json {
     let read = (|| -> Result<_, BuildError> {
         let file = project_file(o.project.as_deref())?;
         let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
-        let reach = Reach::with(&dir, &o.roots)?;
+        let reach = with_roots(&dir, &o.roots)?;
         let project = read_project(&file, "file_not_json")?;
         let files = project_files_in(&project, &reach, &mut Vec::new())?;
         let kits: Vec<Json> = project_kits(o.kits_path.as_deref(), &reach)?
@@ -366,7 +366,7 @@ fn written_out(o: &BuildOptions, reach: &Reach, out: &Path) -> Option<BuildError
     let reach = match &o.out {
         Some(given) if given.exists() => {
             let roots: Vec<PathBuf> = o.roots.iter().chain([given]).cloned().collect();
-            Reach::with(reach.dir(), &roots).ok()?
+            with_roots(reach.dir(), &roots).ok()?
         }
         _ => reach.clone(),
     };
