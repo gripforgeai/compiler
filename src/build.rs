@@ -181,7 +181,7 @@ pub fn build(o: &BuildOptions) -> BuildResult {
         let mut left: Vec<&str> = crate::core::DEV_KITS.to_vec();
         left.extend([crate::core::DEBUG_KIT, GAME_MODULE]);
         r.issues
-            .extend(crate::export::outside(&reach, &whole, &files, &left));
+            .extend(crate::export::outside(&dir, &whole, &files, &left));
     }
     // `--dev`: the module of the game's code for the development mode; a project without code has nothing to compile.
     if o.dev && code.is_none() {

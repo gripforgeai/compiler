@@ -208,8 +208,9 @@ of the file, links resolved:
 
 The message names the field and the path as written, says the same thing whether the file is there or not, and never
 shows what a file holds. A model, a texture or a sound named in the data is not read by a build: its path goes into
-`game.json` as written. An export carries these files, and refuses one out of the project (an image, a model, the folder of an
-interface): `--check` and a build say it at once (`path_refused`, a warning; not for a folder given by `--root`).
+`game.json` as written. An export carries these files, and refuses one out of the project, behind a link, or whose name some
+system does not take (an image, a model, the folder of an interface): `--check` and a build say it at once (`path_refused`, a
+warning), even for a folder given by `--root`, an option an export does not have.
 
 The last two are said early, on the text of the code: a macro can get around them. What proves that a compiled game holds
 nothing of the machine is the check of what rustc read, after cargo (below).

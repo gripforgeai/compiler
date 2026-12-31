@@ -214,7 +214,7 @@ fn a_refusal_does_not_say_whether_the_file_is_there() {
 }
 
 /// A model, an image or the folder of an interface out of the project: a build does not read it, an export refuses it. The
-/// check says it, as a warning (a demo of a repository names shared models), and not once the folder is given.
+/// check says it, as a warning (a demo of a repository names shared models), with or without `--root`: an export has none.
 #[test]
 fn the_check_says_what_an_export_would_refuse() {
     let (game, out) = room("named-out");
@@ -231,7 +231,7 @@ fn the_check_says_what_an_export_would_refuse() {
             assert_eq!(i["level"], "warning", "{i}");
             assert_eq!(i["code"], "path_refused", "{i}");
             let text = |k: &str| i[k].as_str().unwrap_or("").to_string();
-            assert!(text("message").contains("export"), "{i}");
+            assert!(text("message").contains("the export will refuse it"), "{i}");
             (text("file"), text("field"), text("message"))
         };
         r.issues.iter().map(one).collect::<Vec<_>>()
@@ -266,11 +266,24 @@ fn the_check_says_what_an_export_would_refuse() {
     ] {
         let there = said
             .iter()
-            .filter(|s| s.0 == file && s.1 == field && s.2.contains(&format!("{path:?}")));
+            .filter(|s| s.0 == file && s.1 == field && s.2.contains(path));
         assert_eq!(there.count(), 1, "{path}: {said:?}");
     }
     assert_eq!(said.len(), 3, "{said:?}");
-    assert_eq!(warned(vec![out]), [], "the folder is given");
+    assert_eq!(warned(vec![out]), said, "an export has no --root");
+    // The other refusals of an export: a name some system does not take, a link, even inside the project.
+    edit(&game, |p| {
+        p["data"]["looks"] = json!({ "a": "models/what?.glb" });
+        p["data"]["scenes"].as_array_mut().unwrap().pop();
+        p["installed"].as_array_mut().unwrap().pop();
+    });
+    assert_eq!(warned(vec![]).len(), 1);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("crate.glb", game.join("linked.glb")).unwrap();
+        edit(&game, |p| p["data"]["looks"] = json!({ "a": "linked.glb" }));
+        assert_eq!(warned(vec![]).len(), 1);
+    }
 }
 
 /// The package.json of a project is a file of the project: a link out of it is refused, not followed, with the path as
