@@ -88,16 +88,7 @@ fn named_file(path: Option<&Path>) -> Result<PathBuf, BuildError> {
     ))
 }
 
-/// A path made absolute against the current folder (not resolved through links).
-pub fn absolute(p: &Path) -> PathBuf {
-    if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|d| d.join(p))
-            .unwrap_or_else(|_| p.to_path_buf())
-    }
-}
+pub use gripforge_scene_format::reach::absolute;
 
 /// A JSON file (a kit's kit.api.json), or a build error that says where it is not JSON (line and column).
 pub fn read_json(file: &Path, code: &str) -> Result<Json, BuildError> {

@@ -76,8 +76,12 @@ impl Reach {
     /// gave, that is a link out of reach is refused. Anywhere else above the project it is the repository's, not the project's
     /// to choose: only where its alias leads counts.
     pub fn aliased(&self, from: &Path, path: &str) -> Result<PathBuf, &'static str> {
-        let (from, dir) = (normalize(from), normalize(&self.dir));
-        let ours = |d: &&Path| d.starts_with(&dir) || self.roots.iter().any(|r| d.starts_with(r));
+        let from = normalize(from);
+        // Two real places are compared: a folder that may be read is often written by a link that leads to it. What is written
+        // under it counts too, whatever a link on the way leads to.
+        let readable =
+            |d: &Path| real(d).is_some_and(|d| self.roots.iter().any(|r| d.starts_with(r)));
+        let ours = |d: &&Path| d.ancestors().any(readable);
         for d in from.ancestors().filter(ours) {
             self.at(&d.join("package.json"))?;
         }
@@ -160,7 +164,7 @@ pub fn refusal(path: &str, why: &str) -> String {
 pub const FIX: &str = "keep the file in the folder of the project and write its path relative, with / (a link may not lead out of it); who runs the compiler may allow another folder with --root <dir>";
 
 /// `p` absolute against the current folder, links and `..` kept.
-fn absolute(p: &Path) -> PathBuf {
+pub fn absolute(p: &Path) -> PathBuf {
     if p.is_absolute() {
         p.to_path_buf()
     } else {
@@ -282,11 +286,18 @@ mod tests {
         let r = Reach::with(&d.join("game"), &[d.join("shared")]).unwrap();
         let from = d.join("shared/parts");
         assert!(r.aliased(&from, "#tests/a").is_ok());
+        // The given folder, reached by a link: the same folder, the same answer.
+        std::os::unix::fs::symlink("shared", d.join("alias")).unwrap();
+        let by_link = Reach::with(&d.join("game"), &[d.join("alias")]).unwrap();
+        let from_link = d.join("alias/parts");
+        assert!(by_link.aliased(&from_link, "#tests/a").is_ok());
         std::os::unix::fs::symlink("../outside/package.json", d.join("shared/package.json"))
             .unwrap();
         let said = r.aliased(&from, "#tests/a");
+        let said_by_link = by_link.aliased(&from_link, "#tests/a");
         std::fs::remove_dir_all(&d).unwrap();
         assert!(said.is_err(), "{said:?}");
+        assert_eq!(said_by_link, said);
     }
 
     #[test]

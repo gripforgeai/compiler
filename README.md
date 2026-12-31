@@ -223,6 +223,7 @@ gripforge-build path/to/repository/demos/one --root path/to/repository
 
 A root alias is looked for in the `package.json` of the project, then of the folders above it (a repository of several
 games): reading there says only where the alias leads, and that place needs `--root` like any other.
+The `package.json` of the project, or of a folder given by `--root`, is itself refused when it is a link that leads out of them.
 
 `--root` opens the data only: the game's code (`sources`) stays in its project.
 
