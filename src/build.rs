@@ -140,12 +140,12 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     if answer["ok"] != true || guessed {
         return r;
     }
-    // The files it names in the library of the SDK: judged as an export will (crate::library).
+    // The shared files of the SDK it names: judged as an export will (crate::shared).
     if !o.dev {
-        let root = crate::library::beside(o.kits_path.as_deref());
-        let library = crate::library::read(&project, &files, root.as_deref(), o.lenient);
-        let refused = library.issues.iter().any(|i| i["level"] == "error");
-        r.issues.extend(library.issues);
+        let root = crate::shared::beside(o.kits_path.as_deref());
+        let shared = crate::shared::read(&project, &files, root.as_deref(), o.lenient);
+        let refused = shared.issues.iter().any(|i| i["level"] == "error");
+        r.issues.extend(shared.issues);
         if refused {
             return r;
         }

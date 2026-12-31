@@ -4,11 +4,11 @@
 
 use super::{assets, issue, sdk::Sdk, server, ExportOptions};
 use crate::core::{DEBUG_KIT, DEV_KITS, GAME_MODULE};
-use crate::library::{self, Library};
 use crate::project::{
     absolute, project_file, project_files_in, read_json, read_project_in, BuildError,
 };
 use crate::reach::Reach;
+use crate::shared::{self, Shared};
 use gripforge_scene_format::expand::{SCENE_FILES, SCENE_FILE_ISSUES};
 use gripforge_scene_format::private;
 /// Where the exported game.json keeps its scenes as the project wrote them, for the poser (its `SCENE_DOCS`).
@@ -43,8 +43,8 @@ pub(crate) struct Game {
     pub code: Option<Code>,
     /// The files of the project the game uses.
     pub assets: assets::Assets,
-    /// The ones it takes in the library of the SDK.
-    pub library: Library,
+    /// The shared files of the SDK it takes.
+    pub shared: Shared,
     pub warnings: Vec<Json>,
     /// The places of the project left with its author ([`private::take_out`]).
     pub left_out: Vec<String>,
@@ -364,12 +364,12 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk, target: &str) -> Result<Game, V
             _ => {}
         }
     }
-    let library = library::read(&project, &files, Some(&sdk.root.join("library")), o.lenient);
-    for i in &library.issues {
+    let shared = shared::read(&project, &files, Some(&sdk.root.join("shared")), o.lenient);
+    for i in &shared.issues {
         let refused = i["level"] == "error";
         if refused { &mut wrong } else { &mut warnings }.push(i.clone());
     }
-    library.place(&mut game["project"]);
+    shared.place(&mut game["project"]);
     let hud = crate::hud::own_hud_files(&file, &dir, &mut game);
     let slots = assets::hud_folders(&mut game, &hud);
     // The project holds its scenes as written too; what only its notes name stays out with them.
@@ -377,7 +377,7 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk, target: &str) -> Result<Game, V
         &dir,
         &game["project"],
         &slots,
-        &library,
+        &shared,
         o.lenient,
         &mut warnings,
     ) {
@@ -430,7 +430,7 @@ pub(crate) fn read(o: &ExportOptions, sdk: &Sdk, target: &str) -> Result<Game, V
         physics,
         code,
         assets,
-        library,
+        shared,
         warnings,
         left_out,
     })

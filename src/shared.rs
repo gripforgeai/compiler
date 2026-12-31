@@ -1,8 +1,8 @@
-//! The library of the SDK: models, images and sounds a project uses by their name there, `#library/<path>`, without a copy
+//! The shared files of the SDK: models, images and sounds a project uses by their name there, `#shared/<path>`, without a copy
 //! in its folder. The check and the export judge these names here, with the same words; an export takes in the files that
-//! are named, and nothing else, at `game/assets/library/<path>`: the game no longer needs the SDK.
+//! are named, and nothing else, at `game/assets/shared/<path>`: the game no longer needs the SDK.
 //!
-//! The library is `library/` in the SDK that is given: beside its kits for a check (`--kits-path`), in `--sdk` for an
+//! They are in `shared/` in the SDK that is given: beside its kits for a check (`--kits-path`), in `--sdk` for an
 //! export; else in the SDK this binary was delivered in. Never a folder of the project, unlike the other root aliases.
 
 use crate::core::{DEBUG_KIT, DEV_KITS, GAME_MODULE};
@@ -16,16 +16,16 @@ use serde_json::{json, Map, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// What a name of the library starts with.
-const ALIAS: &str = "#library/";
-/// The folder of the library, in the SDK and in the assets of an exported game.
-const FOLDER: &str = "library";
-/// The licence of the files of a folder and where they come from: in it, or in a folder above it in the library.
+/// What the name of a shared file starts with.
+const ALIAS: &str = "#shared/";
+/// The folder of the shared files, in the SDK and in the assets of an exported game.
+const FOLDER: &str = "shared";
+/// The licence of the files of a folder and where they come from: in it, or in a folder above it in `shared/`.
 const TERMS: [&str; 2] = ["LICENSE.txt", "CREDITS.md"];
 
-/// What a project takes in the library.
+/// What a project takes of them.
 #[derive(Debug, Default)]
-pub(crate) struct Library {
+pub(crate) struct Shared {
     /// The files, by their path under `game/assets/`, with the passport of each model.
     pub files: Files,
     /// The licence and the credits of these files, by folder: once each, however many files it gives.
@@ -36,7 +36,7 @@ pub(crate) struct Library {
     names: BTreeMap<String, String>,
 }
 
-/// The library for the kits of `kits`, else the one of the SDK this binary is in.
+/// Their folder for the kits of `kits`, else the one of the SDK this binary is in.
 pub(crate) fn beside(kits: Option<&Path>) -> Option<PathBuf> {
     let sdk = match kits {
         Some(k) => absolute(k).parent().map(Path::to_path_buf),
@@ -45,7 +45,7 @@ pub(crate) fn beside(kits: Option<&Path>) -> Option<PathBuf> {
     sdk.map(|s| s.join(FOLDER))
 }
 
-/// `name` as the library reads it, when it is one of its names written another way: `./` before it, capitals, `\`.
+/// `name` as it is read here, when it is the name of a shared file written another way: `./` before it, capitals, `\`.
 fn meant(name: &str) -> Option<String> {
     let own = name.trim_start_matches("./").replace('\\', "/");
     let (alias, path) = own.split_at_checked(ALIAS.len())?;
@@ -92,15 +92,15 @@ fn kept(project: &Json, files: &Map<String, Json>) -> Json {
     p
 }
 
-/// Reads what the project names in the library `root` (`None`: there is no SDK). `files`: the files read beside the
+/// Reads what the project names in `root`, their folder (`None`: there is no SDK). `files`: the files read beside the
 /// project, by the path it gives them.
 pub(crate) fn read(
     project: &Json,
     files: &Map<String, Json>,
     root: Option<&Path>,
     lenient: bool,
-) -> Library {
-    let mut l = Library::default();
+) -> Shared {
+    let mut l = Shared::default();
     let data = kept(project, files);
     let mut all = BTreeSet::new();
     texts(&data, &mut all);
@@ -114,7 +114,7 @@ pub(crate) fn read(
         l.issues.push(issue(
             "path_refused",
             Some(Path::new(name)),
-            format!("{name} is not how a file of the library of the SDK is named"),
+            format!("{name} is not how a shared file of the SDK is named"),
             &format!("write {good}"),
         ));
         l.names.insert(name.to_string(), good[1..].to_string());
@@ -124,7 +124,7 @@ pub(crate) fn read(
             l.issues.push(issue(
                 "sdk_missing",
                 None,
-                format!("{name} is a file of the library of the SDK, and no SDK was given"),
+                format!("{name} is a shared file of the SDK, and no SDK was given"),
                 "run the gripforge-build of the SDK (<sdk>/bin/gripforge-build), or give the kits of an SDK (--kits-path <sdk>/kits)",
             ));
             return l;
@@ -132,7 +132,7 @@ pub(crate) fn read(
         let to = &name[1..];
         if own.contains(&folded(to)) {
             l.issues.push(issue(
-                "library_name_taken",
+                "shared_name_taken",
                 Some(Path::new(name)),
                 format!("the project names {to}, a file of its own, and {name}, the one of the SDK: both have the same place in the game"),
                 "keep one of the two, or move the file of the project to another folder",
@@ -148,7 +148,7 @@ pub(crate) fn read(
     l
 }
 
-impl Library {
+impl Shared {
     /// Takes the file `name`, that goes to `to`, with its terms.
     fn take(&mut self, root: &Path, name: &str, to: &str) -> Result<(), Json> {
         let path = &name[ALIAS.len()..];
@@ -157,7 +157,7 @@ impl Library {
                 "path_refused",
                 Some(Path::new(name)),
                 why,
-                "name a model, an image or a sound of the library of the SDK: #library/<its path under library/>",
+                "name a model, an image or a sound the SDK shares: #shared/<its path under shared/>",
             )
         };
         if let Some(why) = root_alias_error(name) {
@@ -168,12 +168,12 @@ impl Library {
         }
         let Some(kind) = known(path) else {
             return Err(refused(format!(
-                "{name} is not a model, an image or a sound: a project reads no other file of the library"
+                "{name} is not a model, an image or a sound: a project reads no other shared file"
             )));
         };
         if kind == "gltf" {
             return Err(refused(format!(
-                "{name} is a .gltf, that reads other files the game would not get: the library gives .glb models"
+                "{name} is a .gltf, that reads other files the game would not get: the SDK shares .glb models"
             )));
         }
         let model = MODELS.contains(&kind.as_str());
@@ -192,7 +192,7 @@ impl Library {
         }
         let (folder, terms) = terms(root, path).ok_or_else(|| {
             issue(
-                "library_unlicensed",
+                "shared_unlicensed",
                 Some(&root.join(path)),
                 format!("{name} has no {} beside it in the SDK, or one without the other: nothing says for sure who made it and what is allowed", TERMS.join(" and ")),
                 "take another version of the SDK, or use a file of your own",
@@ -202,7 +202,7 @@ impl Library {
         Ok(())
     }
 
-    /// Is it the place of a file the library did not give? Its issue is already said.
+    /// Is it the place of a file the SDK did not give? Its issue is already said.
     pub fn lacks(&self, path: &str) -> bool {
         !self.files.contains_key(path) && self.names.values().any(|to| to == path)
     }
@@ -231,13 +231,14 @@ impl Library {
     }
 }
 
-/// The file `path` of the library, a plain one.
+/// The shared file `path`, a plain one.
 fn bytes(root: &Path, name: &str, path: &str) -> Result<Vec<u8>, Json> {
-    const FIX: &str = "check the name (library/ of the SDK lists what it has), or take another version of the SDK";
+    const FIX: &str =
+        "check the name (shared/ of the SDK lists what it has), or take another version of the SDK";
     let file = inside(root, &root.join(path))
         .map_err(|m| issue("path_refused", Some(Path::new(name)), m, FIX))?;
     let b = std::fs::read(&file).map_err(|e| {
-        let message = format!("{name} cannot be read in the library of the SDK: {e}");
+        let message = format!("{name} cannot be read in the shared files of the SDK: {e}");
         issue("asset_missing", Some(&file), message, FIX)
     })?;
     if b.starts_with(LFS) {
@@ -251,7 +252,7 @@ fn bytes(root: &Path, name: &str, path: &str) -> Result<Vec<u8>, Json> {
     Ok(b)
 }
 
-/// The nearest folder that has [`TERMS`], from the one of `path` up to the library, and their text. One without the other is
+/// The nearest folder that has [`TERMS`], from the one of `path` up to `shared/`, and their text. One without the other is
 /// none: the terms of a folder above may not be the ones of this file.
 fn terms(root: &Path, path: &str) -> Option<(String, String)> {
     let mut at = path;

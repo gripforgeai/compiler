@@ -4,7 +4,7 @@
 
 use super::{issue, zip::path_problem};
 pub(crate) use super::{Files, LFS};
-use crate::library::Library;
+use crate::shared::Shared;
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -298,12 +298,12 @@ fn walk(root: &Path, under: &str, out: &mut Vec<String>) {
     }
 }
 
-/// The files the data of the game name, and the folders of its interface. `library`: the ones of the SDK it takes.
+/// The files the data of the game name, and the folders of its interface. `shared`: the ones of the SDK it takes.
 pub(crate) fn collect(
     dir: &Path,
     data: &Json,
     folders: &[Folder],
-    library: &Library,
+    shared: &Shared,
     lenient: bool,
     warnings: &mut Vec<Json>,
 ) -> Result<Assets, Vec<Json>> {
@@ -317,12 +317,12 @@ pub(crate) fn collect(
     let mut all = BTreeSet::new();
     texts(data, &mut all);
     for s in all {
-        // A name of the library was judged there: it is a file, whatever its words look like.
-        let from_sdk = library.files.contains_key(s);
+        // The name of a shared file was judged there: it is a file, whatever its words look like.
+        let from_sdk = shared.files.contains_key(s);
         let Some(kind) = (if from_sdk { known(s) } else { named(s) }) else {
             continue;
         };
-        if gripforge_scene_format::private::is_private_file(s) || library.lacks(s) {
+        if gripforge_scene_format::private::is_private_file(s) || shared.lacks(s) {
             continue;
         }
         let clean = match path_in_project(s) {
@@ -337,7 +337,7 @@ pub(crate) fn collect(
         if !from_sdk && clean.contains(' ') && !dir.join(&clean).is_file() {
             continue;
         }
-        let of_sdk = |p: &str| library.files.get(p).cloned();
+        let of_sdk = |p: &str| shared.files.get(p).cloned();
         match of_sdk(&clean).map_or_else(|| take(dir, &clean), Ok) {
             Ok(b) => {
                 a.files.insert(clean.clone(), b);
