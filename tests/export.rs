@@ -1509,3 +1509,351 @@ fn the_command_line() {
     assert_eq!(code, 1, "{err}");
     assert!(root.join("mine/web/kept.txt").is_file());
 }
+
+/// The accessors of the kits, that a check reads and an export does not.
+fn accessors(sdk: &Path) {
+    let room = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/room/kits");
+    for id in KITS {
+        let at = format!("{}/access/rust", id.replace('.', "_"));
+        let mut left = vec![PathBuf::from(at)];
+        while let Some(p) = left.pop() {
+            if room.join(&p).is_dir() {
+                let all = std::fs::read_dir(room.join(&p)).unwrap();
+                left.extend(all.map(|e| p.join(e.unwrap().file_name())));
+            } else if room.join(&p).is_file() {
+                put(
+                    &sdk.join("kits"),
+                    p.to_str().unwrap(),
+                    std::fs::read(room.join(&p)).unwrap(),
+                );
+            }
+        }
+    }
+}
+
+/// The shared files of the made-up SDK: a model with its passport, one without, a sound, and what must be refused.
+fn shared(sdk: &Path) {
+    accessors(sdk);
+    // A kit that finds a model by the name its config gives.
+    let api = "kits/core_camera/kit.api.json";
+    let mut camera: Json = serde_json::from_slice(&std::fs::read(sdk.join(api)).unwrap()).unwrap();
+    camera["configSchema"] =
+        json!({ "type": "object", "properties": { "layers": { "type": "array" } } });
+    // It also stands for the one that gives a node its collisions.
+    camera["expose"].as_array_mut().unwrap().push(
+        json!({ "id": "core.camera.collision", "for": ["scene"], "at": "node", "nodeType": "collision", "nodeTypes": ["collision"],
+            "props": { "shape": { "type": "string" }, "asset": { "type": "string" } },
+            "create": "core.camera.elementCreate", "remove": "core.camera.elementRemove" }),
+    );
+    put_json(sdk, api, &camera);
+    for folder in ["characters/mannequin", "sounds", "decor"] {
+        let at = format!("shared/{folder}");
+        put(
+            sdk,
+            &format!("{at}/LICENSE.txt"),
+            format!("licence of {folder}\n"),
+        );
+        put(
+            sdk,
+            &format!("{at}/CREDITS.md"),
+            format!("made for {folder}\n"),
+        );
+    }
+    put(sdk, "shared/characters/mannequin/mannequin.glb", GLB);
+    put(
+        sdk,
+        "shared/characters/mannequin/mannequin.gfmesh.json",
+        r#"{"kits":{}}"#,
+    );
+    put(sdk, "shared/characters/mannequin/unnamed.glb", GLB);
+    put(sdk, "shared/decor/tree/tree.glb", GLB);
+    put(sdk, "shared/sounds/step.ogg", b"OggS");
+    put(
+        sdk,
+        "shared/sounds/pointer.ogg",
+        "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n",
+    );
+    put(sdk, "shared/alone/alone.glb", GLB);
+    // Half of its terms: the ones of `decor` are not taken for it.
+    put(sdk, "shared/decor/half/half.glb", GLB);
+    put(sdk, "shared/decor/half/LICENSE.txt", "another licence\n");
+    put(sdk, "shared/decor/parts.gltf", "{}");
+    put(sdk, "shared/sounds/rules.json", "{}");
+    put(sdk, "secret.glb", GLB);
+}
+
+/// What `--check` answers with the kits of the made-up SDK, as `sdk check` asks it: the codes of its errors.
+fn checked_project(root: &Path, dir: &Path, lenient: bool) -> Vec<String> {
+    let r = gripforge_compiler::build::build(&gripforge_compiler::build::BuildOptions {
+        project: Some(dir.to_path_buf()),
+        kits_path: Some(root.join("sdk/kits")),
+        check: true,
+        lenient,
+        ..Default::default()
+    });
+    let errors: Vec<String> = r
+        .issues
+        .iter()
+        .filter(|i| i["level"] == "error")
+        .map(|i| i["code"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(r.ok, errors.is_empty(), "{:#?}", r.issues);
+    errors
+}
+
+const MANNEQUIN: &str = "#shared/characters/mannequin/mannequin.glb";
+
+/// The small game with a shared model, named twice, one a kit names in its config too, and a sound.
+fn borrower() -> Json {
+    let mut p = project();
+    let nodes = p["data"]["scenes"][0]["nodes"].as_array_mut().unwrap();
+    for name in ["Player", "Guard"] {
+        nodes.push(json!({ "name": name, "type": "model", "model": { "asset": MANNEQUIN } }));
+    }
+    nodes.push(json!({ "name": "Oak", "type": "model", "model": { "asset": "#shared/decor/tree/tree.glb" } }));
+    let kits = p["installed"].as_array_mut().unwrap();
+    let kit = kits.iter_mut().find(|k| k["id"] == "core.camera").unwrap();
+    kit["config"] = json!({ "layers": [{ "slot": "#shared/decor/tree/tree.glb" }] });
+    p["data"]["sounds"] =
+        json!({ "step": "#shared/sounds/step.ogg", "#shared/sounds/step.ogg": 1 });
+    p
+}
+
+#[test]
+fn a_shared_file_goes_with_the_game_that_names_it() {
+    let root = tmp("shared");
+    shared(&sdk(&root));
+    let dir = game(&root, &borrower());
+    assert!(checked_project(&root, &dir, false).is_empty());
+    let first = archive(&run(&root, &dir, "a"));
+    assert!(checked(&first).ok);
+    let files = unzip(&first);
+    let taken: Vec<&str> = files
+        .keys()
+        .filter_map(|p| p.strip_prefix("game/assets/shared/"))
+        .collect();
+    assert_eq!(
+        taken,
+        [
+            "characters/mannequin/mannequin.gfmesh.json",
+            "characters/mannequin/mannequin.glb",
+            "decor/tree/tree.gfmesh.json",
+            "decor/tree/tree.glb",
+            "sounds/step.ogg"
+        ]
+    );
+    let passport = |m: &str| json_in(&files, &format!("game/assets/shared/{m}.gfmesh.json"));
+    assert_eq!(
+        passport("characters/mannequin/mannequin"),
+        json!({ "kits": {} })
+    );
+    assert_eq!(passport("decor/tree/tree"), Json::Null);
+    // The game names its own files: nothing in it leads back to the SDK.
+    let g = json_in(&files, "game/game.json");
+    assert!(!g.to_string().contains("#shared"), "{g:#}");
+    assert_eq!(
+        g["project"]["data"]["sounds"],
+        json!({ "step": "shared/sounds/step.ogg", "shared/sounds/step.ogg": 1 })
+    );
+    let play = json_in(&files, "web/play.json");
+    assert_eq!(
+        play["models"]["shared/characters/mannequin/mannequin.glb"],
+        "../game/assets/shared/characters/mannequin/mannequin.glb"
+    );
+    // The config of a kit and the node it looks for still have the same words.
+    let kits = g["project"]["installed"].as_array().unwrap();
+    let camera = kits.iter().find(|k| k["id"] == "core.camera").unwrap();
+    assert_eq!(
+        camera["config"]["layers"][0]["slot"],
+        "shared/decor/tree/tree.glb"
+    );
+    // The licence and the credits, once each.
+    let notices = String::from_utf8(files["NOTICES.md"].clone()).unwrap();
+    for folder in ["characters/mannequin", "sounds", "decor"] {
+        for said in [
+            format!("licence of {folder}\n"),
+            format!("made for {folder}\n"),
+        ] {
+            assert_eq!(notices.matches(&said).count(), 1, "{said} in {notices}");
+        }
+    }
+    let server = archive(&run_for(&root, &dir, "s", &[SERVER]));
+    assert!(checked(&server).ok);
+    assert!(unzip(&server).contains_key("game/shared/characters/mannequin/mannequin.glb"));
+    // A game that names nothing of it takes nothing of it.
+    let dir = game(&root, &project());
+    let files = unzip(&archive(&run(&root, &dir, "c")));
+    assert!(!files.keys().any(|p| p.contains("shared")));
+    assert!(!String::from_utf8_lossy(&files["NOTICES.md"]).contains("Shared"));
+}
+
+#[test]
+fn a_collision_drawn_from_a_shared_model_asks_for_the_passport_of_this_model() {
+    let root = tmp("shared-collision");
+    shared(&sdk(&root));
+    let mut p = project();
+    let nodes = p["data"]["scenes"][0]["nodes"].as_array_mut().unwrap();
+    let mesh = |asset: &str| json!({ "name": "Body", "type": "collision", "collision": { "shape": "mesh", "asset": asset } });
+    for (name, asset) in [
+        ("Guard", MANNEQUIN),
+        ("Other", "#shared/characters/mannequin/unnamed.glb"),
+        ("Crate", "library/crate/crate.glb"),
+    ] {
+        nodes.push(json!({ "name": name, "type": "model", "model": { "asset": asset }, "children": [mesh(asset)] }));
+    }
+    let dir = game(&root, &p);
+    put(&dir, "library/crate/crate.glb", GLB);
+    assert_eq!(checked_project(&root, &dir, false), [""; 0]);
+    let files = unzip(&archive(&run(&root, &dir, "o")));
+    let g = json_in(&files, "game/game.json");
+    let data = &g["project"]["data"];
+    let nodes = data["scene_trees"][0]["nodes"].as_array().unwrap();
+    let archetypes = data["archetypes"].as_array().unwrap();
+    // `library/<id>/<file>` is an asset of the project, known by its id: a shared file is never put there, where the
+    // physics would take the name of a folder (`characters`) for the one of the model.
+    for (name, asset) in [
+        ("Guard", "shared/characters/mannequin/mannequin.glb"),
+        ("Other", "shared/characters/mannequin/unnamed.glb"),
+        ("Crate", "library/crate/crate.glb"),
+    ] {
+        let node = nodes.iter().find(|n| n["name"] == name).unwrap();
+        assert_eq!(node["model"]["asset"], asset);
+        assert_eq!(node["children"][0]["collision"]["asset"], asset);
+        let id = format!("gfscene_{}", name.to_lowercase());
+        let archetype = archetypes.iter().find(|a| a["id"] == id.as_str()).unwrap();
+        assert_eq!(archetype["asset"]["slot"], asset);
+        let passport = asset.replace(".glb", ".gfmesh.json");
+        assert!(
+            files.contains_key(&format!("game/assets/{passport}")),
+            "{passport}"
+        );
+    }
+}
+
+#[test]
+fn the_name_of_a_shared_file_is_never_left_out_without_a_word() {
+    let root = tmp("shared-words");
+    let sdk = sdk(&root);
+    shared(&sdk);
+    // As long as the game takes it, passport included, then one more byte.
+    let long = |n: usize| {
+        let around = "game/assets/shared/decor//.gfmesh.json".len();
+        format!(
+            "decor/{}/{}.glb",
+            "a".repeat(100),
+            "b".repeat(240 - around - 100 + n)
+        )
+    };
+    let kept = ["decor/my old tree.glb".to_string(), long(0)];
+    for path in kept.iter().chain([&long(1)]) {
+        put(&sdk, &format!("shared/{path}"), GLB);
+    }
+    let mut p = project();
+    p["data"]["props"] = json!(kept.each_ref().map(|k| format!("#shared/{k}")));
+    let dir = game(&root, &p);
+    assert!(checked_project(&root, &dir, false).is_empty());
+    let files = unzip(&archive(&run(&root, &dir, "o")));
+    for path in &kept {
+        assert!(
+            files.contains_key(&format!("game/assets/shared/{path}")),
+            "{path}"
+        );
+    }
+    p["data"]["props"] = json!([format!("#shared/{}", long(1))]);
+    let dir = game(&root, &p);
+    assert_eq!(checked_project(&root, &dir, false), ["path_refused"]);
+    assert_eq!(codes(&run(&root, &dir, "o")), ["path_refused"]);
+}
+
+#[test]
+fn check_and_export_refuse_the_same_names_of_shared_files() {
+    let root = tmp("shared-refused");
+    shared(&sdk(&root));
+    let note = |name: &str| {
+        let mut p = project();
+        p["data"]["note"] = json!({ "file": name });
+        game(&root, &p)
+    };
+    for (name, code) in [
+        ("#shared/characters/nobody/nobody.glb", "asset_missing"),
+        ("#shared/../secret.glb", "path_refused"),
+        ("#shared/sounds/../../secret.glb", "path_refused"),
+        ("#shared/sounds/./step.ogg", "path_refused"),
+        ("#shared//secret.glb", "path_refused"),
+        ("#shared/", "path_refused"),
+        ("#shared/sounds/rules.json", "path_refused"),
+        ("#shared/sounds/pointer.ogg", "lfs_pointer"),
+        ("#shared/alone/alone.glb", "shared_unlicensed"),
+        ("#shared/decor/half/half.glb", "shared_unlicensed"),
+        ("#shared/decor/parts.gltf", "path_refused"),
+        ("#Shared/decor/tree/tree.glb", "path_refused"),
+        ("./#shared/decor/tree/tree.glb", "path_refused"),
+        ("#Shared/decor/my tree.glb", "path_refused"),
+        ("#shared\\decor\\tree\\tree.glb", "path_refused"),
+    ] {
+        let dir = note(name);
+        assert_eq!(checked_project(&root, &dir, false), [code], "check {name}");
+        assert_eq!(codes(&run(&root, &dir, "o")), [code], "export {name}");
+    }
+    // A missing file is told and left out when it is asked so, in both.
+    let dir = note("#shared/characters/nobody/nobody.glb");
+    assert!(checked_project(&root, &dir, true).is_empty());
+    let r = export(&ExportOptions {
+        project: Some(dir),
+        out: Some(root.join("l")),
+        sdk: Some(root.join("sdk")),
+        lenient: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        r.issues
+            .iter()
+            .filter(|i| i["code"] == "asset_missing")
+            .count(),
+        1
+    );
+    archive(&r);
+    // The file of the project and the one of the SDK would have the same place.
+    let mut p = borrower();
+    p["data"]["note"] = json!("shared/sounds/step.ogg");
+    let dir = game(&root, &p);
+    put(&dir, "shared/sounds/step.ogg", b"OggS mine");
+    assert_eq!(checked_project(&root, &dir, false), ["shared_name_taken"]);
+    assert_eq!(codes(&run(&root, &dir, "o")), ["shared_name_taken"]);
+    // So would one that only differs by its capitals, on some systems.
+    p["data"]["note"] = json!("Shared/Sounds/step.ogg");
+    let dir = game(&root, &p);
+    put(&dir, "Shared/Sounds/step.ogg", b"OggS mine");
+    assert_eq!(checked_project(&root, &dir, false), ["shared_name_taken"]);
+    assert_eq!(codes(&run(&root, &dir, "o")), ["shared_name_taken"]);
+    // What no player gets is not judged: the notes of the author, a kit switched off.
+    let mut p = project();
+    p["meta"]["idea"] = json!("#shared/characters/nobody/nobody.glb");
+    let nodes = p["data"]["scenes"][0]["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| n["type"] != "camera");
+    let kits = p["installed"].as_array_mut().unwrap();
+    let off = kits.iter_mut().find(|k| k["id"] == "core.camera").unwrap();
+    off["enabled"] = json!(false);
+    off["config"] = json!({ "layers": [{ "slot": "#shared/characters/nobody/nobody.glb" }] });
+    let dir = game(&root, &p);
+    assert_eq!(checked_project(&root, &dir, false), [""; 0]);
+    archive(&run(&root, &dir, "m"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_among_the_shared_files_is_not_followed() {
+    let root = tmp("shared-link");
+    let sdk = sdk(&root);
+    shared(&sdk);
+    std::os::unix::fs::symlink(
+        root.join("sdk/secret.glb"),
+        sdk.join("shared/decor/way.glb"),
+    )
+    .unwrap();
+    let mut p = project();
+    p["data"]["note"] = json!("#shared/decor/way.glb");
+    let dir = game(&root, &p);
+    assert_eq!(checked_project(&root, &dir, false), ["path_refused"]);
+    assert_eq!(codes(&run(&root, &dir, "o")), ["path_refused"]);
+}

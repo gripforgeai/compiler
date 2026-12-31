@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **A project uses a model, an image or a sound of the SDK by its name, `#shared/<path>`, without a copy.** `--check`, a
+  build and `export` look in the `shared/` of the SDK and answer the same (`src/shared.rs`): until now the check let
+  such a name through in some places, and an export refused it everywhere. The archive takes the files that are named, once, with
+  their licence and credits in `NOTICES.md`; the name becomes `shared/<path>` everywhere in the exported game, which no longer
+  needs the SDK. New codes: `shared_unlicensed`, `shared_name_taken`. `shared` joins `path::ROOT_ALIASES`: the `imports` of
+  the kits repository and its schema follow (its parity test).
 - **`gripforge-build export --target server-linux-x86_64`**: the game alone, checked and packed for the target `server`, for a machine that
   has the player and the kits of the SDK and plays it without a window. `--target web,server-linux-x86_64` writes both archives or
   none, a full disk included; `--check` reads both. The archive for `web` does not change. A game with its own Rust answers `target_not_ready`.

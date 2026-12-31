@@ -140,6 +140,16 @@ pub fn build(o: &BuildOptions) -> BuildResult {
     if answer["ok"] != true || guessed {
         return r;
     }
+    // The shared files of the SDK it names: judged as an export will (crate::shared).
+    if !o.dev {
+        let root = crate::shared::beside(o.kits_path.as_deref());
+        let shared = crate::shared::read(&project, &files, root.as_deref(), o.lenient);
+        let refused = shared.issues.iter().any(|i| i["level"] == "error");
+        r.issues.extend(shared.issues);
+        if refused {
+            return r;
+        }
+    }
     // The accessor of each kit of the built game: its lock (a build), else the kits the project installs (a check);
     // the development kits are left out of the game, game.main is this crate.
     let ids = |v: Option<&Json>| -> Vec<String> {

@@ -2,7 +2,9 @@
 //! its place under `game/assets/`. Everything read is a plain file inside the project: a link, a path that climbs, a Git
 //! LFS pointer is refused, never followed nor copied.
 
-use super::{issue, zip::path_problem, Files, LFS};
+use super::{issue, zip::path_problem};
+pub(crate) use super::{Files, LFS};
+use crate::shared::Shared;
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -112,7 +114,7 @@ fn take(dir: &Path, path: &str) -> Result<Vec<u8>, Json> {
 }
 
 /// Every text of a JSON value, its keys too.
-fn texts<'a>(v: &'a Json, out: &mut BTreeSet<&'a str>) {
+pub(crate) fn texts<'a>(v: &'a Json, out: &mut BTreeSet<&'a str>) {
     match v {
         Json::String(s) => {
             out.insert(s);
@@ -126,14 +128,20 @@ fn texts<'a>(v: &'a Json, out: &mut BTreeSet<&'a str>) {
     }
 }
 
-/// The path a text of the data gives to a file of the game, or `None` for any other text.
-fn named(s: &str) -> Option<String> {
-    let e = extension(s);
+/// The kind of a file a game may name in its data, by its extension.
+pub(crate) fn known(path: &str) -> Option<String> {
+    let e = extension(path);
     let known = [MODELS, IMAGES, OTHERS]
         .iter()
         .any(|l| l.contains(&e.as_str()));
+    known.then_some(e)
+}
+
+/// The path a text of the data gives to a file of the game, or `None` for any other text.
+fn named(s: &str) -> Option<String> {
+    let e = known(s)?;
     // An address is read at run time, never packed; a sentence is not a path.
-    if !known || s.contains("://") || s.starts_with("data:") || s.len() > 240 || s.contains('\n') {
+    if s.contains("://") || s.starts_with("data:") || s.len() > 240 || s.contains('\n') {
         return None;
     }
     Some(e)
@@ -290,11 +298,12 @@ fn walk(root: &Path, under: &str, out: &mut Vec<String>) {
     }
 }
 
-/// The files the data of the game name, and the folders of its interface.
+/// The files the data of the game name, and the folders of its interface. `shared`: the ones of the SDK it takes.
 pub(crate) fn collect(
     dir: &Path,
     data: &Json,
     folders: &[Folder],
+    shared: &Shared,
     lenient: bool,
     warnings: &mut Vec<Json>,
 ) -> Result<Assets, Vec<Json>> {
@@ -308,8 +317,12 @@ pub(crate) fn collect(
     let mut all = BTreeSet::new();
     texts(data, &mut all);
     for s in all {
-        let Some(kind) = named(s) else { continue };
-        if gripforge_scene_format::private::is_private_file(s) {
+        // The name of a shared file was judged there: it is a file, whatever its words look like.
+        let from_sdk = shared.files.contains_key(s);
+        let Some(kind) = (if from_sdk { known(s) } else { named(s) }) else {
+            continue;
+        };
+        if gripforge_scene_format::private::is_private_file(s) || shared.lacks(s) {
             continue;
         }
         let clean = match path_in_project(s) {
@@ -321,10 +334,11 @@ pub(crate) fn collect(
                 continue;
             }
         };
-        if clean.contains(' ') && !dir.join(&clean).is_file() {
+        if !from_sdk && clean.contains(' ') && !dir.join(&clean).is_file() {
             continue;
         }
-        match take(dir, &clean) {
+        let of_sdk = |p: &str| shared.files.get(p).cloned();
+        match of_sdk(&clean).map_or_else(|| take(dir, &clean), Ok) {
             Ok(b) => {
                 a.files.insert(clean.clone(), b);
                 if MODELS.contains(&kind.as_str()) {
@@ -332,7 +346,9 @@ pub(crate) fn collect(
                     // Its passport (its collisions, its author) goes with it, when it has one.
                     let beside = passport_of(&clean);
                     let has = std::fs::symlink_metadata(dir.join(&beside)).is_ok();
-                    match if has {
+                    match if let Some(b) = of_sdk(&beside) {
+                        Ok(b)
+                    } else if has {
                         take(dir, &beside)
                     } else {
                         Ok(NO_PASSPORT.into())

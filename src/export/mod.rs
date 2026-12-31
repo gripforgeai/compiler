@@ -14,7 +14,7 @@
 //! For the server of a match, `server-linux-x86_64`, the archive holds the game alone ([`server`]). The desktop targets have
 //! their place in the format ([`LATER`]) and are refused here for now.
 
-mod assets;
+pub(crate) mod assets;
 pub mod check;
 pub mod cli;
 mod game;
@@ -98,7 +98,7 @@ pub(crate) fn issue(code: &str, file: Option<&Path>, message: String, fix: &str)
 }
 
 /// The SDK this binary was delivered in: `<sdk>/bin/gripforge-build` beside `<sdk>/sdk.json`.
-fn own_sdk() -> Option<PathBuf> {
+pub(crate) fn own_sdk() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let root = exe.parent()?.parent()?.to_path_buf();
     root.join("sdk.json").is_file().then_some(root)

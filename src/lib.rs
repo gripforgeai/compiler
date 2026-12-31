@@ -17,6 +17,7 @@ pub mod project;
 pub mod reach;
 pub mod report;
 pub mod rust_reads;
+mod shared;
 pub mod sources;
 /// The digest of the game's code: the crate `gripforge-sources-digest` of this repository (its one copy).
 pub use gripforge_sources_digest as sources_digest;

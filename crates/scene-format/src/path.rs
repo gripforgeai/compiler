@@ -61,8 +61,10 @@ pub fn engine_id(path: &str) -> String {
 /// `<rest>` under the folder `<name>` of the root. The same table as the `imports` of the kits repository's
 /// package.json (`"#kits/*": "./kits/*"`, and the import map of its pages); the root is the nearest folder above the
 /// project file whose package.json declares the alias in `imports` (its target), else the project's folder
-/// ([`on_disk`]). A page maps it from the root of its site (`/<name>/<rest>`, as its import map).
-pub const ROOT_ALIASES: &[&str] = &["kits", "tools", "core", "tests"];
+/// ([`on_disk`]). `shared` is for the models, images and sounds of the SDK, never a scene or a project: gripforge-build
+/// takes them in the SDK it is given (its `src/shared.rs`). A page maps it from the root of its site (`/<name>/<rest>`,
+/// as its import map).
+pub const ROOT_ALIASES: &[&str] = &["kits", "tools", "core", "tests", "shared"];
 
 /// The alias and the rest of a path that starts with `#` and a `/` (`#tests/a/b` → `("tests", "a/b")`), or `None`.
 /// Whether the alias is known and the rest valid: [`root_alias_error`].
@@ -70,14 +72,16 @@ pub fn root_alias(p: &str) -> Option<(&str, &str)> {
     p.strip_prefix('#')?.split_once('/')
 }
 
-/// Why a path that starts with `#` is not a valid root alias (`#kits/`, `#tools/`, `#core/` or `#tests/` and a path
-/// that stays under it), or `None` (also for a path without `#`).
+/// Why a path that starts with `#` is not a valid root alias (`#kits/`, `#tools/`, `#core/`, `#tests/` or `#shared/` and
+/// a path that stays under it), or `None` (also for a path without `#`).
 pub fn root_alias_error(p: &str) -> Option<&'static str> {
     if !p.starts_with('#') {
         return None;
     }
     let Some((_, rest)) = root_alias(p).filter(|(n, _)| ROOT_ALIASES.contains(n)) else {
-        return Some("starts with # but not with a root alias: #kits/, #tools/, #core/ or #tests/");
+        return Some(
+            "starts with # but not with a root alias: #kits/, #tools/, #core/, #tests/ or #shared/",
+        );
     };
     if rest.is_empty() || rest.contains('\\') || rest.split('/').any(|s| s.is_empty() || s == "..")
     {
