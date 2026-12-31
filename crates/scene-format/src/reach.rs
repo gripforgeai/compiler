@@ -72,11 +72,13 @@ impl Reach {
     }
 
     /// Where a root alias (`#tests/…`) written in a file of the folder `from` leads, not judged yet ([`Reach::at`]).
-    /// The `package.json` that says it is a file like the others: one of the project that leads out of it is refused.
-    /// Above the project it is the repository's, not the project's to choose: only where its alias leads counts.
+    /// The `package.json` that says it is a file like the others: one of the project, or of a folder the caller
+    /// gave, that is a link out of reach is refused. Anywhere else above the project it is the repository's, not the project's
+    /// to choose: only where its alias leads counts.
     pub fn aliased(&self, from: &Path, path: &str) -> Result<PathBuf, &'static str> {
         let (from, dir) = (normalize(from), normalize(&self.dir));
-        for d in from.ancestors().take_while(|d| d.starts_with(&dir)) {
+        let ours = |d: &&Path| d.starts_with(&dir) || self.roots.iter().any(|r| d.starts_with(r));
+        for d in from.ancestors().filter(ours) {
             self.at(&d.join("package.json"))?;
         }
         Ok(crate::path::on_disk(&from, path))
@@ -260,6 +262,31 @@ mod tests {
         assert!(r.declared("deep/../near").unwrap().is_some());
         assert_eq!(r.declared("not/there/../x"), Ok(None));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The `package.json` of a folder the caller gave is held to the same rule as the project's.
+    #[cfg(unix)]
+    #[test]
+    fn a_package_json_that_is_a_link_is_refused_under_a_given_folder_too() {
+        let d = std::env::temp_dir().join(format!("gfc-given-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for f in ["game", "shared/parts", "outside"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
+        let d = d.canonicalize().unwrap();
+        std::fs::write(
+            d.join("outside/package.json"),
+            r##"{ "imports": { "#tests/*": "./x/*" } }"##,
+        )
+        .unwrap();
+        let r = Reach::with(&d.join("game"), &[d.join("shared")]).unwrap();
+        let from = d.join("shared/parts");
+        assert!(r.aliased(&from, "#tests/a").is_ok());
+        std::os::unix::fs::symlink("../outside/package.json", d.join("shared/package.json"))
+            .unwrap();
+        let said = r.aliased(&from, "#tests/a");
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(said.is_err(), "{said:?}");
     }
 
     #[test]
