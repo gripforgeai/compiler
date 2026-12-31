@@ -1568,6 +1568,10 @@ fn library(sdk: &Path) {
         "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n",
     );
     put(sdk, "library/alone/alone.glb", GLB);
+    // Half of its terms: the ones of `decor` are not taken for it.
+    put(sdk, "library/decor/half/half.glb", GLB);
+    put(sdk, "library/decor/half/LICENSE.txt", "another licence\n");
+    put(sdk, "library/decor/parts.gltf", "{}");
     put(sdk, "library/sounds/rules.json", "{}");
     put(sdk, "secret.glb", GLB);
 }
@@ -1678,6 +1682,41 @@ fn a_file_of_the_library_goes_with_the_game_that_names_it() {
 }
 
 #[test]
+fn a_name_of_the_library_is_never_left_out_without_a_word() {
+    let root = tmp("library-words");
+    let sdk = sdk(&root);
+    library(&sdk);
+    // As long as the game takes it, passport included, then one more byte.
+    let long = |n: usize| {
+        let around = "game/assets/library/decor//.gfmesh.json".len();
+        format!(
+            "decor/{}/{}.glb",
+            "a".repeat(100),
+            "b".repeat(240 - around - 100 + n)
+        )
+    };
+    let kept = ["decor/my old tree.glb".to_string(), long(0)];
+    for path in kept.iter().chain([&long(1)]) {
+        put(&sdk, &format!("library/{path}"), GLB);
+    }
+    let mut p = project();
+    p["data"]["props"] = json!(kept.each_ref().map(|k| format!("#library/{k}")));
+    let dir = game(&root, &p);
+    assert!(checked_project(&root, &dir, false).is_empty());
+    let files = unzip(&archive(&run(&root, &dir, "o")));
+    for path in &kept {
+        assert!(
+            files.contains_key(&format!("game/assets/library/{path}")),
+            "{path}"
+        );
+    }
+    p["data"]["props"] = json!([format!("#library/{}", long(1))]);
+    let dir = game(&root, &p);
+    assert_eq!(checked_project(&root, &dir, false), ["path_refused"]);
+    assert_eq!(codes(&run(&root, &dir, "o")), ["path_refused"]);
+}
+
+#[test]
 fn check_and_export_refuse_the_same_names_of_the_library() {
     let root = tmp("library-refused");
     library(&sdk(&root));
@@ -1696,6 +1735,8 @@ fn check_and_export_refuse_the_same_names_of_the_library() {
         ("#library/sounds/rules.json", "path_refused"),
         ("#library/sounds/pointer.ogg", "lfs_pointer"),
         ("#library/alone/alone.glb", "library_unlicensed"),
+        ("#library/decor/half/half.glb", "library_unlicensed"),
+        ("#library/decor/parts.gltf", "path_refused"),
     ] {
         let dir = note(name);
         assert_eq!(checked_project(&root, &dir, false), [code], "check {name}");

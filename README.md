@@ -203,10 +203,10 @@ licence (`LICENSE.txt`) and the credits (`CREDITS.md`) of the folder of each fil
 
 | Code | When |
 |---|---|
-| `path_refused` | the name leaves the library, goes through a link, or is not a model, an image or a sound |
+| `path_refused` | the name leaves the library, goes through a link, is too long for the game, or is not a model, an image or a sound (a `.gltf` neither: it reads other files) |
 | `asset_missing` | the library has no such file (a warning with `--lenient`) |
 | `lfs_pointer` | the SDK holds a Git LFS pointer instead of the file |
-| `library_unlicensed` | no folder of the file has both `LICENSE.txt` and `CREDITS.md` |
+| `library_unlicensed` | no folder of the file has `LICENSE.txt` and `CREDITS.md`, or the nearest one has only one of them |
 | `library_name_taken` | the project also names a file of its own that would have the same place in the game |
 | `sdk_missing` | no SDK was given |
 

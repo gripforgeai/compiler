@@ -317,7 +317,11 @@ pub(crate) fn collect(
     let mut all = BTreeSet::new();
     texts(data, &mut all);
     for s in all {
-        let Some(kind) = named(s) else { continue };
+        // A name of the library was judged there: it is a file, whatever its words look like.
+        let from_sdk = library.files.contains_key(s);
+        let Some(kind) = (if from_sdk { known(s) } else { named(s) }) else {
+            continue;
+        };
         if gripforge_scene_format::private::is_private_file(s) || library.lacks(s) {
             continue;
         }
@@ -330,7 +334,7 @@ pub(crate) fn collect(
                 continue;
             }
         };
-        if clean.contains(' ') && !dir.join(&clean).is_file() {
+        if !from_sdk && clean.contains(' ') && !dir.join(&clean).is_file() {
             continue;
         }
         let of_sdk = |p: &str| library.files.get(p).cloned();

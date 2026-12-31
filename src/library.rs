@@ -149,8 +149,18 @@ impl Library {
                 "{name} is not a model, an image or a sound: a project reads no other file of the library"
             )));
         };
+        if kind == "gltf" {
+            return Err(refused(format!(
+                "{name} is a .gltf, that reads other files the game would not get: the library gives .glb models"
+            )));
+        }
+        let model = MODELS.contains(&kind.as_str());
+        let longest = if model { passport_of(to) } else { to.into() };
+        if let Some(why) = path_problem(&format!("game/assets/{longest}")) {
+            return Err(refused(format!("{name}, in the exported game: {why}")));
+        }
         self.files.insert(to.into(), bytes(root, name, path)?);
-        if MODELS.contains(&kind.as_str()) {
+        if model {
             let beside = passport_of(path);
             let passport = match std::fs::symlink_metadata(root.join(&beside)) {
                 Ok(_) => bytes(root, &format!("{ALIAS}{beside}"), &beside)?,
@@ -162,7 +172,7 @@ impl Library {
             issue(
                 "library_unlicensed",
                 Some(&root.join(path)),
-                format!("{name} has no {} beside it in the SDK: nothing says who made it and what is allowed", TERMS.join(" and ")),
+                format!("{name} has no {} beside it in the SDK, or one without the other: nothing says for sure who made it and what is allowed", TERMS.join(" and ")),
                 "take another version of the SDK, or use a file of your own",
             )
         })?;
@@ -219,7 +229,8 @@ fn bytes(root: &Path, name: &str, path: &str) -> Result<Vec<u8>, Json> {
     Ok(b)
 }
 
-/// The nearest folder that holds both [`TERMS`], from the one of `path` up to the library, and their text.
+/// The nearest folder that has [`TERMS`], from the one of `path` up to the library, and their text. One without the other is
+/// none: the terms of a folder above may not be the ones of this file.
 fn terms(root: &Path, path: &str) -> Option<(String, String)> {
     let mut at = path;
     while let Some((folder, _)) = at.rsplit_once('/') {
@@ -228,7 +239,13 @@ fn terms(root: &Path, path: &str) -> Option<(String, String)> {
             let t = std::fs::read_to_string(file).ok()?;
             (!t.trim().is_empty()).then(|| t.trim().to_string())
         };
-        if let [Some(license), Some(credits)] = TERMS.map(text) {
+        if TERMS
+            .iter()
+            .any(|f| std::fs::symlink_metadata(root.join(folder).join(f)).is_ok())
+        {
+            let [Some(license), Some(credits)] = TERMS.map(text) else {
+                return None;
+            };
             return Some((folder.into(), format!("{credits}\n\n{license}")));
         }
         at = folder;
