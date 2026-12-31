@@ -864,6 +864,58 @@ fn a_shape_node_that_names_its_archetype_gives_the_instance_its_shape() {
     assert!(l.archetypes.is_empty(), "{:?}", l.archetypes);
 }
 
+/// A binding is a rule of game.engine like any other: every key of its rule reaches it, `contexts` too, on an entity, on
+/// a node without one and on the scene.
+#[test]
+fn a_binding_keeps_every_key_of_a_rule() {
+    let rule = |when: &str, contexts: Json| {
+        json!({ "when": when, "contexts": contexts, "once": true, "if": [{ "var": "room.open" }],
+            "do": [{ "emit": { "topic": "room.yes" } }], "else": [{ "emit": { "topic": "room.no" } }] })
+    };
+    let two = json!(["dialogue", "menu"]);
+    let mut lamp = rule("event", json!("all"));
+    lamp["event"] = json!("room.next");
+    let scene = json!({ "nodes": [
+        { "name": "Lamp", "type": "group", "entity": { "states": { "lit": { "default": false } } }, "on": [lamp] },
+        { "name": "Door", "type": "trigger", "on": [rule("enter", two.clone())] }
+    ], "on": [rule("entered", two.clone())] });
+    let list = [("s.gfscene", scene)];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    assert!(t.issues.is_empty(), "{:?}", t.issues);
+    assert!(l.issues.is_empty(), "{:?}", l.issues);
+    let lowered = |when: Json, contexts: &Json| {
+        json!({ "when": when, "contexts": contexts, "once": true, "if": [{ "var": "room.open" }],
+            "then": [{ "emit": { "topic": "room.yes" } }], "else": [{ "emit": { "topic": "room.no" } }] })
+    };
+    assert_eq!(
+        l.scripts[0]["rules"],
+        json!([lowered(json!({ "event": "room.next" }), &json!("all"))])
+    );
+    let entered = json!({ "event": "world.zones.entered", "match": { "zone": "door" } });
+    assert_eq!(
+        l.scripts[1]["rules"],
+        json!([
+            lowered(entered, &two),
+            lowered(json!({ "scene": "entered" }), &two)
+        ])
+    );
+}
+
+/// An `if` that is not a list is given as written: game.engine refuses the rule. Left out, it would run with no guard.
+#[test]
+fn a_guard_that_is_not_a_list_is_never_left_out() {
+    let guard = json!({ "var": "room.open" });
+    let scene = json!({ "nodes": [
+        { "name": "Lamp", "type": "group", "entity": { "states": { "lit": { "default": false } } },
+          "on": [{ "when": "event", "event": "room.next", "if": guard, "do": [{ "emit": { "topic": "room.yes" } }] }] }
+    ] });
+    let list = [("s.gfscene", scene)];
+    let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+    let l = lower("s", &t, &Registry::base());
+    assert_eq!(l.scripts[0]["rules"][0]["if"], guard);
+}
+
 #[test]
 fn the_bindings_of_an_entity_make_its_own_script_where_self_is_its_entity() {
     let scene = json!({ "nodes": [

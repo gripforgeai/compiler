@@ -678,15 +678,19 @@ fn rule_of(b: &Json, n: &Node, id: &str, tree: &Tree) -> Option<Json> {
     Some(rule(cond, b, Some((n, id)), tree))
 }
 
-/// One game.engine rule: the condition, the verbs (their `on` paths turned into game.engine ids), `if`, `else`, `once`.
+/// One game.engine rule: the condition, the verbs (their `on` paths turned into game.engine ids), `if`, `else`, `once`,
+/// `contexts`: every key game.engine reads in a rule (tree.rs `BINDING_KEYS` says the others). An `if` or an `else` that
+/// is not a list is given as written: game.engine refuses the rule, which would run with no guard without it.
 fn rule(cond: Json, b: &Json, from: Option<(&Node, &str)>, tree: &Tree) -> Json {
     let verbs = |k: &str| -> Option<Json> {
-        let list = b.get(k)?.as_array()?;
-        Some(Json::Array(
-            list.iter().map(|v| retarget(v, from, tree)).collect(),
-        ))
+        let v = b.get(k)?;
+        Some(match v.as_array() {
+            Some(list) => Json::Array(list.iter().map(|v| retarget(v, from, tree)).collect()),
+            None => v.clone(),
+        })
     };
-    let mut r = json!({ "when": cond, "then": verbs("do").unwrap_or(json!([])) });
+    let then = verbs("do").filter(Json::is_array).unwrap_or(json!([]));
+    let mut r = json!({ "when": cond, "then": then });
     for k in ["if", "else"] {
         if let Some(v) = verbs(k) {
             r[k] = v;
@@ -694,6 +698,9 @@ fn rule(cond: Json, b: &Json, from: Option<(&Node, &str)>, tree: &Tree) -> Json 
     }
     if b.get("once") == Some(&Json::Bool(true)) {
         r["once"] = json!(true);
+    }
+    if let Some(c) = b.get("contexts") {
+        r["contexts"] = c.clone();
     }
     r
 }

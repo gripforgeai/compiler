@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **A binding keeps the contexts of its rule.** `contexts` written in a rule of a node or of a scene (`on`) was dropped without a word:
+  the rule heard in the context `default` only, when the same rule in `data.scripts` followed its contexts. It reaches game.engine now.
+- **An `if` of a binding that is not a list no longer lets the rule run without its guard.** It is given as written, game.engine refuses
+  the rule. The validator says it (`binding_invalid`), and a wrong form of `else`, `once` or `contexts`,
+  or an `event` beside another `when`, too.
+- **A binding says the keys nothing reads** (`field_unknown`: `context`, `then`, `match`...). Like the other unknown keys, `--check` and a
+  build refuse it: a project that holds one, accepted before, has to correct or remove it.
 - **`gripforge-build export --target server-linux-x86_64`**: the game alone, checked and packed for the target `server`, for a machine that
   has the player and the kits of the SDK and plays it without a window. `--target web,server-linux-x86_64` writes both archives or
   none, a full disk included; `--check` reads both. The archive for `web` does not change. A game with its own Rust answers `target_not_ready`.

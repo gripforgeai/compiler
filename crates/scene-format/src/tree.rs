@@ -653,6 +653,73 @@ impl Walk<'_> {
     }
 }
 
+/// The keys of a binding, the only ones read: `event` with `when: event`, the verbs (`do`), and what a rule of
+/// game.engine holds beside its `when` and its `then` (lower.rs `rule`).
+pub const BINDING_KEYS: &[&str] = &["when", "event", "do", "if", "else", "once", "contexts"];
+
+/// The issues of the keys of the binding `b`, the `i`th of its list: one that nothing reads, and an `if`, an `else`, a
+/// `once` or a `contexts` in a form game.engine does not read.
+fn check_binding_keys(b: &Json, i: usize, out: &mut Vec<Issue>) {
+    let text = |v: &Json| v.as_str().is_some_and(|s| !s.is_empty());
+    for (k, v) in b.as_object().into_iter().flatten() {
+        let at = format!("on[{i}].{k}");
+        let (ok, form) = match k.as_str() {
+            "if" => (
+                v.is_array(),
+                "a list of conditions: [{ \"var\": \"room.key\", \"eq\": true }]",
+            ),
+            "else" => (
+                v.is_array(),
+                "a list of verbs: [{ \"emit\": { \"topic\": \"room.closed\" } }]",
+            ),
+            "once" => (v.is_boolean(), "true or false"),
+            "contexts" => (
+                text(v) || v.as_array().is_some_and(|a| a.iter().all(text)),
+                "a context, a list of contexts or \"all\": [\"default\", \"dialogue\"]",
+            ),
+            // `when: event` without its name is said by `check_bindings`.
+            "event" if b.get("when").and_then(Json::as_str) != Some("event") => {
+                out.push(
+                    Issue::warning(
+                        "binding_invalid",
+                        format!(
+                            "{at} is read with when: event only: this binding does not wait for it"
+                        ),
+                        "write when as event, or remove event",
+                    )
+                    .at("", &at),
+                );
+                continue;
+            }
+            k if BINDING_KEYS.contains(&k) => continue,
+            _ => {
+                out.push(
+                    Issue::warning(
+                        "field_unknown",
+                        format!("{at} is an unknown key of a binding: it is kept and not read"),
+                        format!(
+                            "remove {k}, or check its spelling (a binding reads: {})",
+                            BINDING_KEYS.join(", ")
+                        ),
+                    )
+                    .at("", &at),
+                );
+                continue;
+            }
+        };
+        if !ok {
+            out.push(
+                Issue::warning(
+                    "binding_invalid",
+                    format!("{at} is not in a form game.engine reads"),
+                    format!("write {k} as {form}"),
+                )
+                .at("", &at),
+            );
+        }
+    }
+}
+
 /// The issues of a list of bindings (`on`) of a node of type `ty` that accepts the `when` in `allowed`.
 pub fn check_bindings(on: &Json, allowed: &[String], ty: &str) -> Vec<Issue> {
     let mut out = Vec::new();
@@ -660,6 +727,7 @@ pub fn check_bindings(on: &Json, allowed: &[String], ty: &str) -> Vec<Issue> {
         return vec![Issue::warning("binding_invalid", "on is not a list", "write on as a list: [{ \"when\": \"enter\", \"do\": [{ \"emit\": { \"topic\": \"room.door\" } }] }]")];
     };
     for (i, b) in list.iter().enumerate() {
+        check_binding_keys(b, i, &mut out);
         let when = b.get("when").and_then(Json::as_str).unwrap_or("");
         if !allowed.iter().any(|a| a == when) {
             out.push(Issue::warning(

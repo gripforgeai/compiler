@@ -241,6 +241,51 @@ fn wrong_properties_paths_and_bindings_say_what_to_write() {
     );
 }
 
+/// A key of a binding that nothing reads, or one written in a form nothing reads, is said with what to write.
+#[test]
+fn a_binding_says_the_keys_it_does_not_read() {
+    let said = |key: &str, value: &Json| {
+        let mut b = json!({ "when": "enter", "do": [{ "emit": { "topic": "room.door" } }] });
+        b[key] = value.clone();
+        let door = json!({ "name": "Door", "type": "trigger", "on": [b] });
+        let list = [("s.gfscene", json!({ "nodes": [door] }))];
+        let t = resolve("s.gfscene", &Registry::base(), &files(&list));
+        t.issues
+            .iter()
+            .map(|i| format!("{} {}", i.code, i.message))
+            .collect::<Vec<_>>()
+    };
+    let one = json!({ "var": "room.open" });
+    for (key, value) in [
+        ("contexts", json!("dialogue")),
+        ("contexts", json!(["default", "menu"])),
+        ("once", json!(false)),
+        ("if", json!([one])),
+        ("else", json!([])),
+    ] {
+        assert_eq!(said(key, &value), Vec::<String>::new(), "{key}: {value}");
+    }
+    for (key, value, code) in [
+        ("context", json!("menu"), "field_unknown"),
+        ("then", json!([]), "field_unknown"),
+        ("match", json!({}), "field_unknown"),
+        ("if", one, "binding_invalid"),
+        ("else", json!("room.no"), "binding_invalid"),
+        ("once", json!("yes"), "binding_invalid"),
+        ("contexts", json!(3), "binding_invalid"),
+        ("contexts", json!(["menu", 3]), "binding_invalid"),
+        ("contexts", json!(""), "binding_invalid"),
+        ("event", json!("room.next"), "binding_invalid"),
+    ] {
+        let got = said(key, &value);
+        assert_eq!(got.len(), 1, "{key}: {value}: {got:?}");
+        assert!(
+            got[0].starts_with(&format!("{code} on[0].{key} ")),
+            "{got:?}"
+        );
+    }
+}
+
 /// Decision of the owner (dev.builder step c): a value written wrong is a warning and its default applies; the scene
 /// still loads. Only a missing required kit refuses a scene.
 #[test]
