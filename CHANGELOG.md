@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **The Rust of a game is split where rustc splits it, after a literal with a suffix too.** In a macro, `""r#"x"` is a string, a `#` and a
+  second string; the last one was cut in two, and what the check reads of the code after it was wrong. The same for `#"x"` and `##"x"`.
+  A text, a character or a comment that rustc calls malformed (`'ab'`, one left open) is refused at once with its line (`source_malformed`).
 - **`gripforge-build export --target server-linux-x86_64`**: the game alone, checked and packed for the target `server`, for a machine that
   has the player and the kits of the SDK and plays it without a window. `--target web,server-linux-x86_64` writes both archives or
   none, a full disk included; `--check` reads both. The archive for `web` does not change. A game with its own Rust answers `target_not_ready`.

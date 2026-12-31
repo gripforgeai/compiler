@@ -41,15 +41,29 @@ impl Token {
     }
 }
 
+/// The raw tokens of Rust source, as rustc has them in edition 2021: where each starts, its kind, its text.
+fn split(text: &str) -> impl Iterator<Item = (usize, TokenKind, &str)> {
+    let start = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    let mut at = start + strip_shebang(&text[start..]).unwrap_or(0);
+    std::iter::from_fn(move || {
+        let t = tokenize(&text[at..], FrontmatterAllowed::No).next()?;
+        // `#"` or `##`: the lexer has them for the strings of edition 2024. A game is in edition 2021, where rustc goes
+        // back to after the first `#`, a sign like the others; so here, or the string that follows is cut in two.
+        let (kind, len) = match t.kind {
+            TokenKind::GuardedStrPrefix => (TokenKind::Pound, 1),
+            kind => (kind, t.len as usize),
+        };
+        let from = at;
+        at += len;
+        Some((from, kind, &text[from..at]))
+    })
+}
+
 /// The tokens of Rust source, split by the lexer of rustc itself: comments, characters and lifetimes left out.
 pub fn tokens(text: &str) -> Vec<Token> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut at = strip_shebang(text).unwrap_or(0);
     let mut out = Vec::new();
-    for t in tokenize(&text[at..], FrontmatterAllowed::No) {
-        let s = &text[at..at + t.len as usize];
-        at += t.len as usize;
-        out.push(match t.kind {
+    for (_, kind, s) in split(text) {
+        out.push(match kind {
             TokenKind::Whitespace
             | TokenKind::LineComment { .. }
             | TokenKind::BlockComment { .. }
@@ -83,6 +97,52 @@ pub fn tokens(text: &str) -> Vec<Token> {
     out
 }
 
+/// The line of the first thing rustc calls malformed: a string or a comment left open, a character that is not one, a name
+/// glued to what follows it. rustc says it and may still read the files the rest names: it is refused, not imitated.
+pub fn malformed(text: &str) -> Option<usize> {
+    let bad = split(text).find(|(_, kind, s)| match *kind {
+        TokenKind::BlockComment { terminated, .. } => !terminated,
+        TokenKind::Lifetime { starts_with_number } => starts_with_number,
+        TokenKind::Literal { kind, suffix_start } => match kind {
+            LiteralKind::Char { terminated } | LiteralKind::Byte { terminated } => {
+                !(terminated && one_character(&s[..suffix_start as usize]))
+            }
+            LiteralKind::Str { terminated }
+            | LiteralKind::ByteStr { terminated }
+            | LiteralKind::CStr { terminated } => !terminated,
+            LiteralKind::RawStr { n_hashes }
+            | LiteralKind::RawByteStr { n_hashes }
+            | LiteralKind::RawCStr { n_hashes } => n_hashes.is_none(),
+            LiteralKind::Int { .. } | LiteralKind::Float { .. } => false,
+        },
+        TokenKind::UnknownPrefix
+        | TokenKind::UnknownPrefixLifetime
+        | TokenKind::InvalidIdent
+        | TokenKind::Unknown => true,
+        _ => false,
+    })?;
+    Some(text[..bad.0].matches('\n').count() + 1)
+}
+
+/// Whether a character literal (`'a'`, `b'\n'`, its quotes included) holds one character.
+fn one_character(s: &str) -> bool {
+    let inside = &s[s.find('\'').map_or(0, |q| q + 1)..s.len() - 1];
+    if inside.starts_with('\\') {
+        // A byte goes to \xff, a character to \x7f.
+        return match inside.strip_prefix("\\x").filter(|_| s.starts_with('b')) {
+            Some(code) => code.len() == 2 && hex(code).is_some(),
+            None => quoted(inside).is_some_and(|c| c.chars().count() == 1),
+        };
+    }
+    inside.chars().count() == 1 && !matches!(inside, "\n" | "\r" | "\t" | "'")
+}
+
+/// A number in hexadecimal, digits only.
+fn hex(code: &str) -> Option<u32> {
+    let digits = code.bytes().all(|b| b.is_ascii_hexdigit());
+    u32::from_str_radix(code, 16).ok().filter(|_| digits)
+}
+
 /// The value of a string, from what is between its quotes.
 fn quoted(text: &str) -> Option<String> {
     let mut out = String::new();
@@ -105,16 +165,12 @@ fn quoted(text: &str) -> Option<String> {
             }
             'x' => {
                 let code: String = c.by_ref().take(2).collect();
-                u8::from_str_radix(&code, 16)
-                    .ok()
-                    .filter(u8::is_ascii)?
-                    .into()
+                let code = hex(&code).filter(|_| code.len() == 2)?;
+                u8::try_from(code).ok().filter(u8::is_ascii)?.into()
             }
             'u' => {
                 let code: String = c.by_ref().take_while(|x| *x != '}').collect();
-                char::from_u32(
-                    u32::from_str_radix(&code.strip_prefix('{')?.replace('_', ""), 16).ok()?,
-                )?
+                char::from_u32(hex(&code.strip_prefix('{')?.replace('_', ""))?)?
             }
             _ => return None,
         });
@@ -131,6 +187,9 @@ const RENAMED: &str =
     "is given another name or handed to a macro, so nobody can say which file it reads";
 const CLIMBS: &str =
     "climbs with `..`: the code names a file beside it or below, whatever a link on the way leads to";
+/// Why a text rustc cannot split is refused (`source_malformed`).
+pub const MALFORMED: &str =
+    "holds a text, a character or a comment that is malformed or left open, or a name glued to what follows it: what comes after it cannot be read";
 const ASSEMBLER: &str = "gives text to the assembler, which can read any file (.incbin)";
 const MACRO_MODULE: &str = "is a module a macro writes, so nobody can say which file it reads";
 const OWN_MODULE: &str =
@@ -165,6 +224,10 @@ pub fn assembler<'a>(texts: impl Iterator<Item = &'a str>) -> Option<(usize, &'s
 /// `reach`, through the files they include too: which file, and why. A quick word to who writes the game, before the
 /// compilation: a macro can hide a name from it. What rustc did read is judged after (crate::compiled).
 pub fn first_out(files: &[(PathBuf, String)], reach: &Reach) -> Option<(usize, Refusal)> {
+    let bad = |(i, (_, t)): (usize, &(PathBuf, String))| Some((i, malformed(t)?));
+    if let Some((i, line)) = files.iter().enumerate().find_map(bad) {
+        return Some((i, (format!("line {line}"), MALFORMED)));
+    }
     if let Some((i, w)) = assembler(files.iter().map(|(_, t)| t.as_str())) {
         return Some((i, (w.into(), ASSEMBLER)));
     }
@@ -244,6 +307,9 @@ impl Walk<'_> {
             Err(why) => Some((what, why)),
             Ok(Some(real)) if name == "include" => {
                 let text = std::fs::read_to_string(&real).ok()?;
+                if let Some(line) = malformed(&text) {
+                    return Some((format!("{path}, line {line}"), MALFORMED));
+                }
                 self.file(&text, &real, true)
             }
             // A text, a file that is not there (the compiler says it).
@@ -283,11 +349,107 @@ mod tests {
                 text("last"),
             ]
         );
+        // A name glued to a literal is its suffix, whatever the literal: the `#` after it is a sign, the string is whole.
+        for before in [
+            "\"\"r",
+            "\"\"b",
+            "b\"\"r",
+            "c\"\"r",
+            "r\"\"r",
+            "br#\"\"#r",
+            "cr\"\"r",
+            "'a'r",
+            "b'a'r",
+            "1r",
+            "1.0r",
+            "1",
+            "z",
+            "'b",
+            "'a ",
+            "",
+        ] {
+            for signs in 1..4 {
+                let t = tokens(&format!("{before}{}\"x\" last", "#".repeat(signs)));
+                let mut end = vec![Token::Sign('#'); signs];
+                end.extend([text("x"), Token::Word("last".into())]);
+                assert!(t.ends_with(&end), "{before} {signs}: {t:?}");
+            }
+        }
+        // What starts nothing: a first line `#!`, the blanks of the language.
+        let last = [Token::Word("last".into())];
+        for first in ["#!/bin/x \"", "#!/*!", "#! '"] {
+            assert_eq!(tokens(&format!("{first}\nlast")), last, "{first}");
+        }
+        assert_eq!(tokens("\u{85}\u{200e}last\u{200f}"), last);
+        let attribute = tokens("#!\u{200e}[allow(unused)] last");
+        assert_eq!(attribute[0], Token::Sign('#'));
+        assert!(attribute.ends_with(&last));
         // Cut short: no panic.
         for s in [
             "\"", "\"\\", "\"\\x", "\"\\u{", "r#\"a", "'", "'\\", "/*", "b", "r#",
         ] {
             tokens(s);
+        }
+    }
+
+    #[test]
+    fn a_text_rustc_calls_malformed_is_said_with_its_line() {
+        for bad in [
+            "'ab'",
+            "b'ab'",
+            "''",
+            "'\\q'",
+            "'\\x4'",
+            "'\\u{110000}'",
+            "'\n'",
+            "'\"",
+            "'\\",
+            "\"",
+            "\"\\\"",
+            "b\"",
+            "c\"",
+            "r\"",
+            "r#\"a\"",
+            "br#\"",
+            "cr##\"\"#",
+            "/*",
+            "/* /* */",
+            "z\"x\"",
+            "z'x'",
+            "z#x",
+            "'a#x",
+            "'1a ",
+            "\u{201c}x",
+        ] {
+            assert_eq!(
+                malformed(&format!("fn a() {{}}\n\n{bad}")),
+                Some(3),
+                "{bad:?}"
+            );
+        }
+        for good in [
+            "'a'",
+            "'\"'",
+            "'\\''",
+            "'\\\\'",
+            "'\\x7f'",
+            "b'\\xff'",
+            "'\\u{1_F600}'",
+            "'\u{1F600}'",
+            "'\\n' b'\\0'",
+            "&'a str",
+            "'static",
+            "'r#a ",
+            "\"\"r#\"x\"",
+            "r#\"\"\"# br\"\\\" c\"a\" cr\"\"",
+            "/* /* \" */ ' */",
+            "// ' \"",
+            "#!/bin/x \"",
+            "r#mod 1..2 1.0e3f32 0xff_u8",
+            "\u{feff}\u{85}\u{200e}x",
+            "\"a\\\r\n b\"",
+        ] {
+            assert_eq!(malformed(good), None, "{good:?}");
         }
     }
 }

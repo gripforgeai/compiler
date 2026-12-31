@@ -411,6 +411,11 @@ fn the_code_of_the_game_reads_the_files_of_the_project_only() {
         // Behind what a short reading of Rust takes for the start of a string.
         r#"const Q: char = '"'; const A: &str = include_str!("../outside/secret.txt"); const R: char = '"';"#,
         r##"const Q: &str = r"\"; const A: &str = include_str!("../outside/secret.txt"); const R: &str = r"\";"##,
+        // Behind a literal with a suffix, and the signs that follow it.
+        r##"macro_rules! no { ($($t:tt)*) => {} } no!(""r#"x"); const A: &str = include_str!("../outside/secret.txt");"##,
+        r##"macro_rules! no { ($($t:tt)*) => {} } no!('a'r#"x"); const A: &str = include_str!("../outside/secret.txt");"##,
+        r###"macro_rules! no { ($($t:tt)*) => {} } no!(##"x"); const A: &str = include_str!("../outside/secret.txt");"###,
+        r##"macro_rules! no { ($($t:tt)*) => {} } no!(/* /* " */ " */ 1r#"x"); const A: &str = include_str!("../outside/secret.txt");"##,
         r#"core::arch::global_asm!(".incbin \"/etc/hostname\"");"#,
         r#"macro_rules! m { ($n:ident) => { #[path = "../outside/rules.rs"] mod $n; } } m!(stolen);"#,
     ];
@@ -419,6 +424,25 @@ fn the_code_of_the_game_reads_the_files_of_the_project_only() {
         write(&game.join("rules.rs"), &format!("{HEAD}{trap}\n"));
         edit(&game, |p| p["sources"] = json!(["rules.rs"]));
         refused(&game, "source_outside", "sources[0]");
+    }
+    // What rustc says is malformed, yet reads past: refused here, never guessed.
+    for (i, soup) in [
+        "'ab' '\"'",
+        "b'ab' '\"'",
+        "'#\"\\'b'",
+        "b'c!\"\\\n'#",
+        "#'!\u{200e}a\"0b'1.",
+        "z#\"x\"",
+        "'a#\"x\"",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (game, _) = room(&format!("rust-malformed-{i}"));
+        let text = format!("{HEAD}macro_rules! no {{ ($($t:tt)*) => {{}} }}\nno!{{{soup}}}\nconst A: &str = include_str!(\"../outside/secret.txt\");\n// \"# '\n");
+        write(&game.join("rules.rs"), &text);
+        edit(&game, |p| p["sources"] = json!(["rules.rs"]));
+        refused(&game, "source_malformed", "sources[0]");
     }
     // A first line `#!` is no Rust, whatever it opens.
     let (game, _) = room("rust-shebang");
