@@ -15,6 +15,10 @@
   a function), the modules of the kits, of the player and the models must be there: `--check` answers `needed_file_missing`,
   and the export writes nothing (`sdk_incomplete`), since only another SDK can bring the file. An archive made with an SDK whose page
   names a file that is not beside it, accepted before, is refused: export it again.
+- **A comment in `project.gripforge` no longer hides the interfaces the project brings.** The folders `hud/<id>/` and `.build/hud/<id>/`
+  were looked for with a reader of plain JSON: with one comment in the project, or in a file it includes, an export took the SDK's
+  interface of the same name without a word, or refused the game (`hud_missing`) when the SDK had none. One reader now, the format's.
+  An old copy left in one of these folders is now the one exported: update it, or take it out.
 
 ## [0.2.0]
 

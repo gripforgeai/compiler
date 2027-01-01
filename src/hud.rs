@@ -118,7 +118,8 @@ pub fn project_folders(project_dir: &Path, from_dir: &Path, id: &str) -> [PathBu
 }
 
 /// The slots of the project file `file` and the files it includes, read from the disk: `(key, spec, folder of the file)`.
-/// A file out of `reach` is not read (the reading of the project refuses it: crate::project).
+/// Read as the project is (`parse_project`: JSON with comments). A file out of `reach` is not read, and one that is not
+/// JSON gives no slot (the reading of the project refuses both: crate::project).
 fn slots(
     reach: &Reach,
     file: &Path,
@@ -130,7 +131,7 @@ fn slots(
         return;
     }
     let Ok(doc) = std::fs::read_to_string(&file)
-        .map(|t| serde_json::from_str::<Json>(&t).unwrap_or(Json::Null))
+        .map(|t| gripforge_scene_format::parse_project(&t).unwrap_or(Json::Null))
     else {
         return;
     };

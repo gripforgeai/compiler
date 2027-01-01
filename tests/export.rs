@@ -808,6 +808,111 @@ fn a_key_written_twice_is_refused() {
     assert_eq!(codes(&run(&root, &dir, "o")), ["key_duplicate"]);
 }
 
+/// The SDK with core.webui, which has the panels `ids` itself.
+fn sdk_with_hud(root: &Path, ids: &[&str]) {
+    let sdk = sdk(root);
+    let modules = "target/base-room-web";
+    put_json(
+        &sdk,
+        "kits/core_webui/kit.api.json",
+        &json!({ "schema": "gripforge.kit-api/1", "id": "core.webui", "version": "1.0.0", "requires": [], "dependencies": [],
+            "provides": [], "configSchema": { "type": "object" }, "methods": [], "events": [], "hooks": [], "views": [], "shared": [] }),
+    );
+    put(&sdk, &format!("{modules}/kit.core.webui.wasm"), WASM);
+    put(&sdk, &format!("{modules}/kit.core.webui.api.json"), "{}");
+    let list = sdk.join(modules).join("kit-modules.json");
+    let mut m: Json = serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+    m["kits"]["core.webui"] = json!({ "version": "1.0.0", "wasm": "kit.core.webui.wasm", "api": "kit.core.webui.api.json" });
+    for id in ids {
+        let path = format!("hud/{id}@1.1.0/");
+        m["hud"][*id] = json!({ "kit": null, "version": "1.1.0", "path": path });
+        panel(&sdk.join(modules).join(path), id, "1.1.0");
+    }
+    std::fs::write(list, m.to_string()).unwrap();
+}
+
+fn panel(folder: &Path, id: &str, version: &str) {
+    put_json(
+        folder,
+        "passport.json",
+        &json!({ "id": id, "version": version, "files": [{ "path": "ui.mjs" }] }),
+    );
+    put(folder, "ui.mjs", version);
+}
+
+fn slot(id: &str) -> Json {
+    json!({ "id": "core.webui", "config": { "hud": { "game/panel": { "asset": format!("{id}@^1") } } } })
+}
+
+/// The files of the export of a game.
+fn exported(root: &Path, dir: &Path) -> Files {
+    let r = run(root, dir, "out");
+    assert!(r.ok, "{:#?}", r.issues);
+    unzip(&archive(&r))
+}
+
+/// The panel of `game/panel` in the exported game, and the version of its script.
+fn shown(files: &Files) -> String {
+    let game = json_in(files, "game/game.json");
+    let installed = game["project"]["installed"].as_array().unwrap();
+    let webui = installed.iter().find(|k| k["id"] == "core.webui").unwrap();
+    let file = webui["config"]["hud"]["game/panel"]["file"]
+        .as_str()
+        .expect("the slot has the folder of the project");
+    String::from_utf8(files[&format!("game/assets/{file}ui.mjs")].clone()).unwrap()
+}
+
+/// A game that brings its own panel, with and without a comment in its project, and an SDK that has the panels `in_sdk`.
+fn own_panel_is_kept(name: &str, in_sdk: &[&str]) {
+    let root = tmp(name);
+    sdk_with_hud(&root, in_sdk);
+    let mut p = project();
+    p["installed"]
+        .as_array_mut()
+        .unwrap()
+        .push(slot("demo.panel"));
+    let dir = game(&root, &p);
+    panel(&dir.join("hud/demo.panel"), "demo.panel", "1.0.0");
+    for text in [
+        p.to_string(),
+        format!("// The panel is ours.\n{p}"),
+        format!("/* The panel\n   is ours. */ {p}"),
+    ] {
+        put(&dir, "project.gripforge", &text);
+        let files = exported(&root, &dir);
+        assert_eq!(shown(&files), "1.0.0", "the panel of the project");
+        assert!(
+            !files.keys().any(|f| f.contains("demo.panel@")),
+            "the SDK's panel stays out"
+        );
+    }
+}
+
+#[test]
+fn a_comment_in_the_project_keeps_an_interface_only_it_has() {
+    own_panel_is_kept("hud-own", &[]);
+}
+
+#[test]
+fn a_comment_in_the_project_keeps_its_interface_before_the_one_of_the_sdk() {
+    own_panel_is_kept("hud-both", &["demo.panel"]);
+}
+
+#[test]
+fn a_comment_in_an_included_file_keeps_the_interfaces_beside_it() {
+    let root = tmp("hud-included");
+    sdk_with_hud(&root, &["demo.panel"]);
+    let mut p = project();
+    p["includes"] = json!([{ "file": "parts/hud.gripforge" }]);
+    let dir = game(&root, &p);
+    panel(&dir.join("parts/hud/demo.panel"), "demo.panel", "1.0.0");
+    let part = json!({ "installed": [slot("demo.panel")] });
+    for text in [part.to_string(), format!("// Our panel.\n{part}")] {
+        put(&dir, "parts/hud.gripforge", &text);
+        assert_eq!(shown(&exported(&root, &dir)), "1.0.0");
+    }
+}
+
 /// A wasm with the section a compiled game code carries.
 fn compiled(digest: &[u8]) -> Vec<u8> {
     let name = b"gripforge.sources";
