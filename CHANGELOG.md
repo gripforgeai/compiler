@@ -18,6 +18,7 @@
 - **A comment in `project.gripforge` no longer hides the interfaces the project brings.** The folders `hud/<id>/` and `.build/hud/<id>/`
   were looked for with a reader of plain JSON: with one comment in the project, or in a file it includes, an export took the SDK's
   interface of the same name without a word, or refused the game (`hud_missing`) when the SDK had none. One reader now, the format's.
+  An old copy left in one of these folders is now the one exported: update it, or take it out.
 
 ## [0.2.0]
 
